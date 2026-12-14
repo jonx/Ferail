@@ -126,6 +126,7 @@ fn percent_decode(s: &str) -> String {
 /// path; run it at init, on the background executor, or inside an
 /// already-async load.
 pub fn canonicalize_for_identity(path: PathBuf) -> PathBuf {
+    ferail_core::path_guard::assert_off_ui_thread("canonicalize_for_identity");
     // The one sanctioned wrapper around the raw canonicalize the lint
     // bans: every other call site goes through this fn, off-thread.
     #[allow(clippy::disallowed_methods)]

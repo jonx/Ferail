@@ -58,10 +58,33 @@ impl DupeBatch {
     }
 }
 
+fn prepare_images(images: Vec<SimilarImageIndexEntry>) -> Vec<SimilarImageIndexView> {
+    images
+        .into_iter()
+        .map(|image| {
+            let thumbnail = image.thumbnail.map(|raw| {
+                Arc::new(crate::icons::build_render_image(
+                    raw.rgba, raw.width, raw.height,
+                ))
+            });
+            SimilarImageIndexView {
+                node: image.node,
+                path: image.path,
+                mtime_unix: image.mtime_unix,
+                bytes: image.bytes,
+                file_id: image.file_id,
+                clone_key: image.clone_key,
+                signature: image.signature,
+                thumbnail,
+            }
+        })
+        .collect()
+}
+
 pub(super) enum DupeMsg {
     Batch(DupeBatch),
     SimilarIndex {
-        images: Vec<SimilarImageIndexEntry>,
+        images: Vec<SimilarImageIndexView>,
         clusters: Vec<SimilarityCluster>,
     },
     Progress(DupeStats),
@@ -118,7 +141,7 @@ pub(super) fn run_dupe_load(
                         ..
                     } => (mode, full_hash, bytes_each, members),
                     DupeFact::SimilarIndex { images, clusters } => {
-                        similar_index = Some((images, clusters));
+                        similar_index = Some((prepare_images(images), clusters));
                         continue;
                     }
                 };
@@ -309,11 +332,7 @@ impl Shell {
             mode,
         ));
         self.similar_criteria_dragging = None;
-        self.tabs[idx].dupe_groups.clear();
-        self.tabs[idx].similar_image_index = Arc::new(Vec::new());
-        self.tabs[idx].similar_regroup_generation =
-            self.tabs[idx].similar_regroup_generation.wrapping_add(1);
-        self.tabs[idx].dupe_panel_focus = None;
+        self.tabs[idx].clear_duplicate_results();
         self.tabs[idx].dupe_panel_scroll = crate::multi_table::VirtualListScrollHandle::new();
         let table = self.tabs[idx].table.clone();
         table.update(cx, |state, cx| {
@@ -398,7 +417,13 @@ impl Shell {
                         let Some(idx) = this.tabs.iter().position(|t| t.id == tab_id) else {
                             return true;
                         };
-                        if this.tabs[idx].load_generation != generation {
+                        if this.tabs[idx].load_generation != generation
+                            || this.tabs[idx]
+                                .tool_result
+                                .as_ref()
+                                .and_then(|s| s.dupe_mode())
+                                .is_none()
+                        {
                             return true;
                         }
                         if let Some(batch) = batch {
@@ -560,37 +585,15 @@ impl Shell {
     fn apply_similar_index_in_tab(
         &mut self,
         idx: usize,
-        images: Vec<SimilarImageIndexEntry>,
+        images: Vec<SimilarImageIndexView>,
         clusters: Vec<SimilarityCluster>,
         cx: &mut Context<Self>,
     ) {
-        let index = images
-            .into_iter()
-            .map(|image| {
-                let thumbnail = image.thumbnail.as_ref().map(|raw| {
-                    Arc::new(crate::icons::build_render_image(
-                        raw.rgba.clone(),
-                        raw.width,
-                        raw.height,
-                    ))
-                });
-                SimilarImageIndexView {
-                    node: image.node,
-                    path: image.path,
-                    mtime_unix: image.mtime_unix,
-                    bytes: image.bytes,
-                    file_id: image.file_id,
-                    clone_key: image.clone_key,
-                    signature: image.signature,
-                    thumbnail,
-                }
-            })
-            .collect::<Vec<_>>();
         let Some(tab) = self.tabs.get_mut(idx) else {
             return;
         };
-        tab.similar_image_index = Arc::new(index);
-        tab.similar_regroup_generation = tab.similar_regroup_generation.wrapping_add(1);
+        tab.similar_image_index = Arc::new(images);
+        tab.invalidate_regroup();
         self.apply_similar_clusters_in_tab(idx, clusters, cx);
     }
 
@@ -670,8 +673,9 @@ impl Shell {
         if criteria == previous {
             return;
         }
-        self.tabs[idx].similar_regroup_generation =
-            self.tabs[idx].similar_regroup_generation.wrapping_add(1);
+        self.tabs[idx].invalidate_regroup();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.tabs[idx].similar_cancel = Some(cancel.clone());
         let generation = self.tabs[idx].similar_regroup_generation;
         cx.notify();
 
@@ -682,13 +686,8 @@ impl Shell {
             let snapshot = this
                 .update(cx, |this, _cx| {
                     let idx = this.tabs.iter().position(|tab| tab.id == tab_id)?;
-                    (this.tabs[idx].similar_regroup_generation == generation).then(|| {
-                        this.tabs[idx]
-                            .similar_image_index
-                            .iter()
-                            .map(|image| image.signature)
-                            .collect::<Vec<_>>()
-                    })
+                    (this.tabs[idx].similar_regroup_generation == generation)
+                        .then(|| this.tabs[idx].similar_image_index.clone())
                 })
                 .ok()
                 .flatten();
@@ -698,12 +697,24 @@ impl Shell {
             let clusters = cx
                 .background_executor()
                 .spawn(async move {
-                    ferail_fs_native::perceptual::similarity_clusters_with(&signatures, criteria)
+                    let signatures: Vec<_> =
+                        signatures.iter().map(|image| image.signature).collect();
+                    ferail_fs_native::perceptual::similarity_clusters_cancellable(
+                        &signatures,
+                        criteria,
+                        &cancel,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(idx) = this.tabs.iter().position(|tab| {
-                    tab.id == tab_id && tab.similar_regroup_generation == generation
+                    tab.id == tab_id
+                        && tab.similar_regroup_generation == generation
+                        && tab
+                            .tool_result
+                            .as_ref()
+                            .and_then(|s| s.dupe_mode())
+                            .is_some_and(|m| m.mode == DupeMode::Similar)
                 }) {
                     this.apply_similar_clusters_in_tab(idx, clusters, cx);
                 }
@@ -1048,7 +1059,7 @@ fn similar_fixture_preview(color: u32) -> Arc<gpui::RenderImage> {
 fn absorb_dupe_msg(
     msg: DupeMsg,
     batch: &mut Option<DupeBatch>,
-    similar_index: &mut Option<(Vec<SimilarImageIndexEntry>, Vec<SimilarityCluster>)>,
+    similar_index: &mut Option<(Vec<SimilarImageIndexView>, Vec<SimilarityCluster>)>,
     progress: &mut Option<DupeStats>,
     done_error: &mut Option<Option<EnumerationError>>,
 ) {

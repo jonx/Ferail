@@ -1,4 +1,5 @@
 use super::*;
+use crate::file_list::FileDragTarget as _;
 use crate::multi_table::context_menu::FittedContextMenuExt as _;
 use crate::text::{IconScale as _, TruncateMiddle as _};
 use gpui_component::ElementExt as _;
@@ -123,8 +124,8 @@ struct VolumeRowFav {
 
 /// Per-cell drag payload for an unselected cell, which drags only itself.
 type GridCellDrag = (
-    smallvec::SmallVec<[PathBuf; 2]>,
-    smallvec::SmallVec<[bool; 2]>,
+    std::rc::Rc<gpui::ExternalPaths>,
+    std::rc::Rc<Vec<bool>>,
     smallvec::SmallVec<[Arc<gpui::RenderImage>; crate::file_list::GHOST_STACK_CAP]>,
     smallvec::SmallVec<[SharedString; crate::file_list::GHOST_STACK_CAP]>,
     Option<Arc<AtomicBool>>,
@@ -653,7 +654,7 @@ impl Shell {
 
     /// Recursively append children of `parent` (and their expanded
     /// descendants) to `rows`. Reads from `tree_children` only:
-    /// callers must have called `ensure_tree_children` first
+    /// callers schedule `start_tree_children_load` when expanding
     /// (`toggle_tree_expand` / `reveal_path_in_tree` do). The
     /// `show_hidden` flag is checked here, not at enumeration time,
     /// so toggling Show Hidden doesn't require cache invalidation.
@@ -1450,8 +1451,8 @@ impl Shell {
                         GridCellDrag =
                         if !can_begin_drag {
                             (
-                                SmallVec::new(),
-                                SmallVec::new(),
+                                std::rc::Rc::new(ExternalPaths(SmallVec::new())),
+                                Default::default(),
                                 SmallVec::new(),
                                 SmallVec::new(),
                                 None,
@@ -1459,15 +1460,15 @@ impl Shell {
                         } else if selected {
                             match &sel_drag {
                                 Some(snapshot) => (
-                                    SmallVec::from_vec(snapshot.paths.as_ref().clone()),
-                                    SmallVec::from_vec(snapshot.dirs.as_ref().clone()),
+                                    snapshot.paths.clone(),
+                                    snapshot.dirs.clone(),
                                     snapshot.icons.clone(),
                                     snapshot.names.clone(),
                                     Some(snapshot.native_owned.clone()),
                                 ),
                                 None => (
-                                    SmallVec::new(),
-                                    SmallVec::new(),
+                                    std::rc::Rc::new(ExternalPaths(SmallVec::new())),
+                                    Default::default(),
                                     SmallVec::new(),
                                     SmallVec::new(),
                                     None,
@@ -1497,15 +1498,15 @@ impl Shell {
                                 .unwrap_or_default()
                                 .into();
                             (
-                                SmallVec::from_vec(vec![path.clone()]),
-                                SmallVec::from_vec(vec![is_dir]),
+                                std::rc::Rc::new(ExternalPaths(SmallVec::from_vec(vec![path.clone()]))),
+                                std::rc::Rc::new(vec![is_dir]),
                                 gi,
                                 SmallVec::from_vec(vec![name]),
                                 Some(Arc::new(AtomicBool::new(false))),
                             )
                         };
-                    let drag_count = drag_paths.len();
-                    let can_drag = !drag_paths.is_empty();
+                    let drag_count = drag_paths.paths().len();
+                    let can_drag = drag_count > 0;
                     // Finder-style selection pill behind the label: full
                     // accent on the focused (lead) cell, slightly muted
                     // for other members of a multi-selection.
@@ -1701,7 +1702,7 @@ impl Shell {
                             let native_owned_for_badge = native_owned.clone();
                             let native_owned_for_payload = native_owned.clone();
                             d.on_drag(
-                                ExternalPaths(drag_paths),
+                                drag_paths,
                                 move |_paths, offset, _window, cx| {
                                     native_owned_for_badge.store(false, Ordering::Release);
                                     cx.new(|_| DragBadge {
@@ -1716,7 +1717,7 @@ impl Shell {
                             // Promote to a native drag session when the
                             // pointer leaves the window; dir-ness comes
                             // from the cached EntryKind, never a stat.
-                            .external_drag_payload::<ExternalPaths>(move |paths, _window, _cx| {
+                            .external_drag_payload::<std::rc::Rc<ExternalPaths>>(move |paths, _window, _cx| {
                                 native_owned_for_payload.store(true, Ordering::Release);
                                 Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(
                                     paths.paths().iter().cloned().zip(drag_dirs.iter().copied()),
@@ -1729,7 +1730,7 @@ impl Shell {
                                 let accepts = archive_add_target
                                     == crate::file_list::ArchiveDropTarget::Accepts;
                                 let weak_archive_drop = weak.clone();
-                                d.drag_over::<ExternalPaths>(move |style, _payload, _window, cx| {
+                                d.files_drag_over(move |style, _payload, _window, cx| {
                                     if accepts {
                                         style
                                             .cursor_copy()
@@ -1744,7 +1745,7 @@ impl Shell {
                                             .bg(cx.theme().danger.opacity(0.08))
                                     }
                                 })
-                                .on_drop(move |paths: &ExternalPaths, window, app| {
+                                .on_files_drop(move |paths: &ExternalPaths, window, app| {
                                     // Consume either way, so a refused archive
                                     // never falls through to the pane
                                     // background and lands in the folder.
@@ -1784,7 +1785,7 @@ impl Shell {
                                             return;
                                         }
                                         let archive = drag.archive.clone();
-                                        let entries = drag.entries.clone();
+                                        let entries = drag.entries.to_vec();
                                         let password = drag.password.clone();
                                         let _ = weak_member_drop.update(app, |this, cx| {
                                             let Some(target) = this.path_for_row(i, cx) else {
@@ -1826,7 +1827,7 @@ impl Shell {
                                                 };
                                                 this.add_archive_entries_to_archive(
                                                     drag.archive,
-                                                    drag.entries,
+                                                    drag.entries.to_vec(),
                                                     drag.password,
                                                     target,
                                                     window,
@@ -1845,18 +1846,18 @@ impl Shell {
                             // pane-background target underneath doesn't also
                             // fire. Transfer + dwell logic is shared with the
                             // list row via the Shell helpers.
-                            d.drag_over::<ExternalPaths>(move |style, _payload, _window, _cx| {
+                            d.files_drag_over(move |style, _payload, _window, _cx| {
                                 style.border_1().border_color(blue).bg(blue.opacity(0.12))
                             })
-                            .on_drop(move |paths: &ExternalPaths, window, app| {
+                            .on_files_drop(move |paths: &ExternalPaths, window, app| {
                                 app.stop_propagation();
                                 let dropped = paths.paths().to_vec();
                                 let _ = weak_drop.update(app, |this, cx| {
                                     this.drop_onto_folder_row(i, dropped, window, cx);
                                 });
                             })
-                            .on_drag_move(
-                                move |e: &gpui::DragMoveEvent<ExternalPaths>, _window, app| {
+                            .on_files_move(
+                                move |e: &crate::file_list::FilesMove, _window, app| {
                                     if e.bounds.contains(&e.event.position) {
                                         let _ = weak_hover.update(app, |this, cx| {
                                             this.spring_load_hover(i, cx);
@@ -1873,7 +1874,7 @@ impl Shell {
                                 move |drag: &crate::file_list::ArchiveEntryDrag, window, app| {
                                     app.stop_propagation();
                                     let archive = drag.archive.clone();
-                                    let entries = drag.entries.clone();
+                                    let entries = drag.entries.to_vec();
                                     let password = drag.password.clone();
                                     let _ = weak_archive_drop.update(app, |this, cx| {
                                         if let Some(dest) = this.path_for_row(i, cx) {
@@ -1917,7 +1918,7 @@ impl Shell {
                                         if let Some(dest) = this.path_for_row(i, cx) {
                                             this.extract_archive_entries_into(
                                                 drag.archive,
-                                                drag.entries,
+                                                drag.entries.to_vec(),
                                                 dest,
                                                 drag.password,
                                                 window,
@@ -2393,10 +2394,10 @@ impl Shell {
                 // Files dropped on a tab chip transfer into THAT tab's
                 // folder (resolved by TabId at drop), so you can move or
                 // copy into a background tab without switching to it.
-                .drag_over::<ExternalPaths>(move |style, _payload, _window, _cx| {
+                .files_drag_over(move |style, _payload, _window, _cx| {
                     style.bg(accent.opacity(0.18))
                 })
-                .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                .on_files_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                     let Some(dest) = this
                         .tabs
                         .iter()
@@ -4211,13 +4212,13 @@ impl Shell {
                 // that ancestor folder (the last segment = current dir).
                 // The ring matches every other drop target so an acceptable
                 // destination reads the same wherever the pointer is.
-                .drag_over::<ExternalPaths>(move |style, _payload, _window, _cx| {
+                .files_drag_over(move |style, _payload, _window, _cx| {
                     style
                         .border_1()
                         .border_color(crumb_accent)
                         .bg(crumb_accent.opacity(0.18))
                 })
-                .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                .on_files_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                     this.handle_external_drop(
                         paths.paths().to_vec(),
                         path_for_drop.clone(),
@@ -4241,7 +4242,7 @@ impl Shell {
                         cx.stop_propagation();
                         this.extract_archive_entries_into(
                             drag.archive.clone(),
-                            drag.entries.clone(),
+                            drag.entries.to_vec(),
                             dest.clone(),
                             drag.password.clone(),
                             window,
@@ -4277,7 +4278,7 @@ impl Shell {
                             );
                             this.extract_archive_entries_into(
                                 drag.archive,
-                                drag.entries,
+                                drag.entries.to_vec(),
                                 dest.clone(),
                                 drag.password,
                                 window,
@@ -4496,14 +4497,14 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .drag_over::<ExternalPaths>(move |style, _, _, cx| {
+            .files_drag_over(move |style, _, _, cx| {
                 if platform_mode {
                     style.cursor_not_allowed()
                 } else {
                     style.bg(cx.theme().accent.opacity(0.06))
                 }
             })
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+            .on_files_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 if this.reject_platform_filesystem_command(window, cx) {
                     return;
                 }
@@ -4540,7 +4541,7 @@ impl Shell {
                     let dest = this.active_tab().current_dir.clone();
                     this.extract_archive_entries_into(
                         drag.archive.clone(),
-                        drag.entries.clone(),
+                        drag.entries.to_vec(),
                         dest,
                         drag.password.clone(),
                         window,
@@ -4584,7 +4585,7 @@ impl Shell {
                     );
                     this.extract_archive_entries_into(
                         drag.archive,
-                        drag.entries,
+                        drag.entries.to_vec(),
                         dest,
                         drag.password,
                         window,

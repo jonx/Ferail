@@ -228,7 +228,7 @@ mod tests {
         let bytes = build_bundle(Some(&shot), "it broke").unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let names: Vec<String> = (0..zip.len())
-            .map(|i| zip.by_index(i).unwrap().name().to_string())
+            .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
             .collect();
         for expected in [
             "README.txt",
@@ -249,7 +249,7 @@ mod tests {
         let bytes = build_bundle(None, "").unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let names: Vec<String> = (0..zip.len())
-            .map(|i| zip.by_index(i).unwrap().name().to_string())
+            .map(|i| zip.by_index(i).unwrap().name().unwrap().into_owned())
             .collect();
         assert!(!names.contains(&"screenshot.png".to_string()));
         assert!(names.contains(&"diagnostics.txt".to_string()));

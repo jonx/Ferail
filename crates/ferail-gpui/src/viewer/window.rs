@@ -26,9 +26,8 @@ use gpui_component::{
 
 use std::time::Duration;
 
-use ferail_core::video::{ChromaKey, VideoAdjust, VideoEnhance, VideoStream};
+use ferail_core::video::{ChromaKey, VideoAdjust, VideoBackend, VideoEnhance, VideoStream};
 
-use super::backend_native::video_backend;
 use super::loader::{self, FrameState, ViewerFrame};
 use super::playback::Playback;
 use super::stage::{self, StageState, ZoomMode};
@@ -687,6 +686,8 @@ pub struct ViewerWindow {
     media_only: bool,
     index: usize,
     cache: loader::ViewerCache,
+    decoding: Option<PathBuf>,
+    decode_queue: std::collections::VecDeque<PathBuf>,
     /// Sticky zoom/pan: survives navigation by design.
     stage: StageState,
     /// The mode `stage` opens with and resets to, per the
@@ -750,6 +751,7 @@ pub struct ViewerWindow {
     /// once it no longer matches (a newer clip opened, or playback ended).
     /// Replaces the old player-handle-as-key now that the handle is boxed.
     video_epoch: u64,
+    opening_video: bool,
     /// `Some(mpv.app path)` when the user selected the mpv provider in
     /// Settings → Plugins. Resolved once at construction (no settings I/O
     /// on the render path); `None` keeps the native player.
@@ -776,11 +778,7 @@ pub struct ViewerWindow {
     /// Monotonic counter bumped on every new pulled frame; keys the
     /// rotated-frame cache so a rotation re-uses the last rotate.
     video_frame_seq: u64,
-    /// One-slot cache of the rotated current frame, keyed by
-    /// (frame seq, quarter-turns): mirrors [`Self::rotated`] for stills
-    /// so a rotated video rotates once per frame, not once per render,
-    /// and rotates live even while paused. [mac]
-    video_rotated: Option<(u64, u8, Arc<RenderImage>)>,
+    video_processing: bool,
     /// Video frames whose atlas textures must be evicted: a fresh
     /// `RenderImage` per displayed frame would grow VRAM without bound,
     /// so superseded frames queue here and are dropped via
@@ -854,10 +852,6 @@ pub struct ViewerWindow {
     /// Not saved anywhere; 0 means upright. gpui can't rotate an `img`
     /// element (docs/GPUI-UPSTREAM.md), so the pixels are rotated on the CPU.
     rotation: u8,
-    /// One-slot cache of the rotated bitmap for the current
-    /// (index, quarter-turns), so we rotate once per change instead of
-    /// every frame. Invalidated on rotate and on navigation.
-    rotated: Option<(usize, u8, Arc<RenderImage>)>,
     /// Live colour grade (brightness / contrast / "color") applied to the
     /// displayed image or video frame. Neutral by default; window-level.
     /// gpui's `img` has no colour filter so the pixels are transformed on
@@ -883,7 +877,7 @@ pub struct ViewerWindow {
     /// The latest decoded frame's raw BGRA, kept only while keying or arming
     /// the eyedropper, so a stage click can sample the key colour without
     /// reading back the GPU `RenderImage`.
-    video_frame_raw: Option<(u32, u32, Vec<u8>)>,
+    video_frame_raw: Option<Arc<RenderImage>>,
     /// Screenshot-only: force the adjustments popup to render its full
     /// mpv-video control set (and skip opening a real stream) so the headless
     /// harness can capture the layout without a live frame-pull poll.
@@ -992,6 +986,8 @@ impl ViewerWindow {
             playlist,
             media_only: crate::app_state::load().viewer_media_only.unwrap_or(false),
             cache: loader::ViewerCache::default(),
+            decoding: None,
+            decode_queue: Default::default(),
             stage: StageState::reset(default_zoom),
             default_zoom,
             focus_handle,
@@ -1012,13 +1008,14 @@ impl ViewerWindow {
             last_title: String::new(),
             video_overlay: None,
             video_epoch: 0,
+            opening_video: false,
             mpv_pref: resolve_mpv_pref(),
             video_adjust_native: false,
             video_enhance_applied: VideoEnhance::default(),
             video_frame_image: None,
             video_opened_at: None,
             video_frame_seq: 0,
-            video_rotated: None,
+            video_processing: false,
             video_frames_to_drop: Vec::new(),
             video_dims: (0.0, 0.0),
             video_paused: false,
@@ -1043,7 +1040,6 @@ impl ViewerWindow {
             origin,
             _escape_intercept: escape_intercept,
             rotation: 0,
-            rotated: None,
             adjust: ColorAdjust::default(),
             enhance: EnhanceParams::default(),
             adjust_panel_open: false,
@@ -1093,7 +1089,6 @@ impl ViewerWindow {
         // New playlist → a fresh viewing session; drop the sticky
         // rotation (it doesn't outlive a retarget either).
         self.rotation = 0;
-        self.rotated = None;
         self.playback.playing = false;
         self.playback.bump();
         self.request_current(cx);
@@ -1182,7 +1177,6 @@ impl ViewerWindow {
         });
         let anchor = self.current().map(|e| e.path.clone());
         self.apply_media_filter(anchor);
-        self.rotated = None;
         self.processed = None;
         self.request_current(cx);
         self.prefetch_neighbors(cx);
@@ -1376,37 +1370,58 @@ impl ViewerWindow {
     /// work, Failed prevents retry storms). Same shape as
     /// `preview::request`.
     fn request_current(&mut self, cx: &mut Context<Self>) {
+        self.process_gen = self.process_gen.wrapping_add(1);
+        if let Some((.., old)) = self.processed.take() {
+            self.video_frames_to_drop.push(old);
+        }
+        if !crate::private_mode::enabled() {
+            self.sync_video(cx);
+        }
         let Some(path) = self.current().map(|e| e.path.clone()) else {
             return;
         };
+        self.decode_queue.clear();
+        self.cache.protect(path.clone());
         self.request_path(path, cx);
     }
 
     fn request_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.cache.get(&path).is_some() {
+        if self.cache.get(&path).is_some() || self.decode_queue.contains(&path) {
             return;
         }
+        if self.decoding.is_some() {
+            self.decode_queue.push_back(path);
+            return;
+        }
+        self.decoding = Some(path.clone());
         self.cache.insert(path.clone(), FrameState::Pending);
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_this, cx| {
+        cx.spawn(async move |this, cx| {
             let p = path.clone();
-            let result = cx
+            let state = cx
                 .background_executor()
-                .spawn(async move { loader::decode_full_res(&p) })
-                .await;
-            let Some(this) = weak.upgrade() else { return };
-            this.update(cx, |this, cx| {
-                let state = match result {
-                    Some((rgba, w, h)) => {
-                        FrameState::Loaded(Arc::new(loader::build_frame(rgba, w, h)))
+                .spawn(async move {
+                    match loader::decode_full_res(&p) {
+                        Some((rgba, w, h)) => {
+                            FrameState::Loaded(Arc::new(loader::build_frame(rgba, w, h)))
+                        }
+                        None => FrameState::Failed,
                     }
-                    None => FrameState::Failed,
-                };
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.decoding = None;
+                let visible = this.current().is_some_and(|e| e.path == path);
                 this.cache.insert(path, state);
-                // If this is the current item and a grade/enhance is live,
-                // its full-res frame is now available to process.
-                this.schedule_process(cx);
-                cx.notify();
+                if visible {
+                    this.schedule_process(cx);
+                    cx.notify();
+                }
+                while this.decoding.is_none() {
+                    let Some(next) = this.decode_queue.pop_front() else {
+                        break;
+                    };
+                    this.request_path(next, cx);
+                }
             });
         })
         .detach();
@@ -1513,7 +1528,7 @@ impl ViewerWindow {
         self.current_is_video() || self.current_is_audio()
     }
 
-    /// Render-time overlay sync, change-detected like `sync_title`:
+    /// Sync on navigation and on return from Private Mode:
     /// attach when the current entry became a video, retarget on nav,
     /// reposition on resize, tear down otherwise. Overlay creation
     /// does no blocking I/O (AVFoundation loads media asynchronously);
@@ -1524,8 +1539,8 @@ impl ViewerWindow {
     /// frames are drawn as a gpui image in `stage_area`, so zoom / pan /
     /// fit / rotation are all the shared still-image path.
     fn sync_video(&mut self, cx: &mut Context<Self>) {
-        if self.sim_video_panel {
-            return; // screenshot fixture: no live stream
+        if self.sim_video_panel || self.opening_video {
+            return;
         }
         // Open a stream for anything playable: video or audio. Audio rides
         // the same backend seam; it just yields sound and no frames.
@@ -1566,44 +1581,93 @@ impl ViewerWindow {
     /// filters are baked in at open and then changed live as the user drags
     /// the sliders (mpv swaps its filter chain at runtime, no re-open).
     fn open_video_stream(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        #[cfg(feature = "mpv")]
+        if let Some(hint) = self.mpv_pref.clone() {
+            let tx = self.video_ended_tx.clone();
+            let ended_path = path.clone();
+            let enhance = self.video_enhance();
+            let opened = super::mpv_worker::open(
+                hint,
+                path.clone(),
+                Box::new(move || {
+                    let _ = tx.try_send(ended_path.clone());
+                }),
+                enhance,
+            );
+            self.opening_video = true;
+            cx.spawn(async move |this, cx| {
+                let stream = opened.recv().await.ok();
+                let _ = this.update(cx, |this, cx| {
+                    this.opening_video = false;
+                    if crate::private_mode::enabled() {
+                        return;
+                    }
+                    if this.current().is_none_or(|e| e.path != path) {
+                        drop(stream);
+                        this.sync_video(cx);
+                    } else if let Some(stream) = stream {
+                        this.attach_video(path, Box::new(stream), enhance, cx);
+                        this.commit_video_enhance(cx);
+                    } else {
+                        this.open_native(path, cx);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        self.open_native(path, cx);
+    }
+
+    fn open_native(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let tx = self.video_ended_tx.clone();
         let ended_path = path.clone();
         let enhance = self.video_enhance();
-        let stream = video_backend(self.mpv_pref.as_deref()).open(
+        if let Some(stream) = super::backend_native::NativeBackend.open(
             &path,
             Box::new(move || {
                 let _ = tx.try_send(ended_path.clone());
             }),
             enhance,
-        );
-        if let Some(stream) = stream {
-            self.video_epoch = self.video_epoch.wrapping_add(1);
-            let epoch = self.video_epoch;
-            // Fresh open auto-plays.
-            self.video_paused = false;
-            self.video_dims = (0.0, 0.0);
-            self.video_opened_at = Some(std::time::Instant::now());
-            // Opening an audio file is an explicit ask to *hear* it, so it
-            // autoplays unmuted: unlike video, which stays muted-by-default
-            // so stacked viewers never all blare at once. Once audio unmutes
-            // the window, the mute button drives it from there.
-            if self.is_audio_path(&path) {
-                self.video_muted = false;
-            }
-            self.video_overlay = Some((stream, path));
-            self.video_enhance_applied = enhance;
-            self.sync_keep_awake(cx);
-            // A freshly opened stream is unmuted; apply the window's mute
-            // toggle so audio only plays when opted in (video) or right away
-            // (audio, just unmuted above).
-            if let Some((stream, _)) = &mut self.video_overlay {
-                stream.set_muted(self.video_muted);
-            }
-            // Push any live grade into the backend (mpv applies it natively;
-            // the native player reports unsupported).
-            self.apply_video_adjust();
-            self.start_video_poll(epoch, cx);
+        ) {
+            self.attach_video(path, stream, enhance, cx);
         }
+    }
+
+    fn attach_video(
+        &mut self,
+        path: PathBuf,
+        stream: Box<dyn VideoStream>,
+        enhance: VideoEnhance,
+        cx: &mut Context<Self>,
+    ) {
+        self.video_epoch = self.video_epoch.wrapping_add(1);
+        let epoch = self.video_epoch;
+        // Fresh open auto-plays.
+        self.video_paused = false;
+        self.video_dims = (0.0, 0.0);
+        self.video_opened_at = Some(std::time::Instant::now());
+        // Opening an audio file is an explicit ask to *hear* it, so it
+        // autoplays unmuted: unlike video, which stays muted-by-default
+        // so stacked viewers never all blare at once. Once audio unmutes
+        // the window, the mute button drives it from there.
+        if self.is_audio_path(&path) {
+            self.video_muted = false;
+        }
+        self.video_overlay = Some((stream, path));
+        self.video_enhance_applied = enhance;
+        self.sync_keep_awake(cx);
+        // A freshly opened stream is unmuted; apply the window's mute
+        // toggle so audio only plays when opted in (video) or right away
+        // (audio, just unmuted above).
+        if let Some((stream, _)) = &mut self.video_overlay {
+            stream.set_muted(self.video_muted);
+        }
+        // Push any live grade into the backend (mpv applies it natively;
+        // the native player reports unsupported).
+        self.apply_video_adjust();
+        self.start_video_poll(epoch, cx);
     }
 
     /// Push a changed denoise/sharpen/deband/grain filter set to the live
@@ -1628,6 +1692,11 @@ impl ViewerWindow {
     fn teardown_video(&mut self) {
         // Dropping the stream tears the underlying player down (the
         // backend's `Drop` does the native remove / mpv teardown).
+        self.video_epoch = self.video_epoch.wrapping_add(1);
+        self.video_frame_raw = None;
+        if let Some((.., old)) = self.video_adjusted.take() {
+            self.video_frames_to_drop.push(old);
+        }
         drop(self.video_overlay.take());
         self.video_opened_at = None;
         // No stream, nothing to keep the screen on for.
@@ -1635,9 +1704,6 @@ impl ViewerWindow {
         // Retire the on-screen frame + its rotated cache so their atlas
         // textures are evicted on the next render.
         if let Some(img) = self.video_frame_image.take() {
-            self.video_frames_to_drop.push(img);
-        }
-        if let Some((_, _, img)) = self.video_rotated.take() {
             self.video_frames_to_drop.push(img);
         }
         self.video_dims = (0.0, 0.0);
@@ -1789,10 +1855,12 @@ impl ViewerWindow {
     /// a follow-up).
     fn pick_chroma_at(&mut self, cursor: (f32, f32), cx: &mut Context<Self>) {
         self.eyedrop_armed = false;
-        let Some((w, h, bytes)) = self.video_frame_raw.clone() else {
+        let Some(raw) = self.video_frame_raw.clone() else {
             cx.notify();
             return;
         };
+        let Some(bytes) = raw.as_bytes(0) else { return };
+        let (w, h) = (raw.size(0).width.0 as u32, raw.size(0).height.0 as u32);
         let img = self.to_logical((w as f32, h as f32));
         let r = stage::layout(img, self.last_stage_size, self.stage);
         let fx = ((cursor.0 - r.x) / r.w).clamp(0.0, 1.0);
@@ -1856,23 +1924,15 @@ impl ViewerWindow {
         }
         self.video_position = pos;
         if let Some((w, h, bytes)) = frame {
-            // Keep the raw BGRA for the eyedropper while the adjustments popup
-            // is open on an mpv video (or while keying/arming), so the last
-            // frame is held even after a pause (videos auto-play on open, so a
-            // frame is captured during playback before the user pauses to
-            // pick). Cheap no-op otherwise.
-            if self.video_adjust_native
-                && (self.adjust_panel_open || self.chroma_on || self.eyedrop_armed)
-            {
-                self.video_frame_raw = Some((w, h, bytes.clone()));
-            }
             if let Some(img) = build_video_frame(bytes, w, h) {
+                self.video_frame_raw = Some(img.clone());
                 if let Some(old) = self.video_frame_image.replace(img) {
                     self.video_frames_to_drop.push(old);
                 }
                 self.video_frame_seq = self.video_frame_seq.wrapping_add(1);
             }
         }
+        self.process_video(cx);
         // Enforce the Out cue. A full-length Out (1.0) is the clip's
         // natural end: left to the end-of-play notification
         // (`on_video_ended`) so we don't race it; only a real trim
@@ -2385,7 +2445,6 @@ impl ViewerWindow {
         }
         self.rotation = (self.rotation as i8 + delta).rem_euclid(4) as u8;
         // Drop the cached rotated bitmap; the stage rebuilds it on demand.
-        self.rotated = None;
         // Rotation changes the processed key (the pipeline bakes in the
         // turn), so re-process if a grade/enhance is live.
         self.schedule_process(cx);
@@ -2433,9 +2492,8 @@ impl ViewerWindow {
         let Some(entry) = self.current().cloned() else {
             return;
         };
-        #[cfg(target_os = "linux")]
         {
-            let pending = crate::platform_shell::reserve_file_clipboard().and_then(|job| {
+            let pending = crate::file_clipboard::reserve_file_clipboard().and_then(|job| {
                 job.begin_write(
                     vec![(entry.path.clone(), false)],
                     crate::platform_shell::ClipboardFileOperation::Copy,
@@ -2461,25 +2519,6 @@ impl ViewerWindow {
                 }
                 Err(error) => window.push_notice(Notification::error(error), cx),
             }
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            if !crate::platform_shell::clipboard_copy_file_urls(&[(entry.path.as_path(), false)]) {
-                window.push_notice(
-                    Notification::error(tr!(
-                        "File clipboard isn't available on this platform yet."
-                    )),
-                    cx,
-                );
-                return;
-            }
-            window.push_notice(
-                Notification::success(tr!(
-                    "Copied \u{201c}{name}\u{201d}",
-                    name = crate::private_mode::present_leaf_str(&entry.name, false)
-                )),
-                cx,
-            );
         }
     }
 
@@ -2591,7 +2630,6 @@ impl ViewerWindow {
         // a stale hit would show the removed file's pixels under the
         // next file's name. (`sync_video` reconciles any live video
         // stream against the new current entry on the next render.)
-        self.rotated = None;
         self.processed = None;
         self.request_current(cx);
         self.prefetch_neighbors(cx);
@@ -2722,35 +2760,17 @@ impl ViewerWindow {
     fn auto_enhance(&mut self, cx: &mut Context<Self>) {
         // Stills: hand the worker the Arc'd RenderImage and read the
         // pixels there (a to_vec here was a huge UI-thread memcpy).
-        // Videos: the raw frame is already an owned buffer clone.
-        enum AutoSrc {
-            Video(Vec<u8>),
-            Still(Arc<RenderImage>),
-        }
         let src = if self.current_is_video() {
-            self.video_frame_raw
-                .clone()
-                .map(|(_, _, bytes)| AutoSrc::Video(bytes))
+            self.video_frame_raw.clone()
         } else {
-            let path = self.current().map(|e| e.path.clone());
-            path.and_then(|p| match self.cache.get(&p) {
-                Some(FrameState::Loaded(f)) => Some(AutoSrc::Still(f.image.clone())),
-                _ => None,
-            })
+            self.current_frame().map(|f| f.image.clone())
         };
         let Some(src) = src else { return };
         let weak = cx.weak_entity();
         cx.spawn(async move |_this, cx| {
             let grade = cx
                 .background_executor()
-                .spawn(async move {
-                    match &src {
-                        AutoSrc::Video(bytes) => compute_auto_grade(bytes),
-                        AutoSrc::Still(image) => {
-                            compute_auto_grade(image.as_bytes(0).unwrap_or(&[]))
-                        }
-                    }
-                })
+                .spawn(async move { compute_auto_grade(src.as_bytes(0).unwrap_or(&[])) })
                 .await;
             let Some(this) = weak.upgrade() else { return };
             this.update(cx, |this, cx| {
@@ -2789,9 +2809,11 @@ impl ViewerWindow {
     /// (a later [`Self::request_path`] completion re-triggers this).
     fn schedule_process(&mut self, cx: &mut Context<Self>) {
         if self.current_is_video() {
+            self.process_video(cx);
             return;
         }
-        let neutral = self.adjust.is_neutral() && self.enhance.is_neutral();
+        let neutral =
+            self.current_rotation() == 0 && self.adjust.is_neutral() && self.enhance.is_neutral();
         if neutral {
             // Nothing to apply: release any cached result so the plain
             // image shows immediately.
@@ -2887,30 +2909,51 @@ impl ViewerWindow {
         }
     }
 
-    /// Apply the current grade to a resolved video frame, reusing the
-    /// one-slot cache keyed by (frame seq, turns, grade).
-    fn graded_video(&mut self, base: Arc<RenderImage>, rot: u8) -> Arc<RenderImage> {
-        if self.adjust.is_neutral() {
-            return base;
+    /// Keep a single transform in flight. Under load show the last
+    /// transformed frame while computing the freshest available one.
+    fn process_video(&mut self, cx: &mut Context<Self>) {
+        let rot = self.current_rotation();
+        let grade = if self.video_adjust_native {
+            ColorAdjust::default()
+        } else {
+            self.adjust
+        };
+        if self.video_processing || (rot == 0 && grade.is_neutral()) {
+            return;
         }
+        let Some(base) = self.video_frame_image.clone() else {
+            return;
+        };
         let seq = self.video_frame_seq;
-        let fresh = matches!(
-            &self.video_adjusted,
-            Some((s, r, a, _)) if *s == seq && *r == rot && *a == self.adjust
-        );
-        if !fresh {
-            if let Some(graded) = apply_color_adjust(&base, self.adjust) {
-                if let Some((.., old)) =
-                    self.video_adjusted.replace((seq, rot, self.adjust, graded))
-                {
-                    self.video_frames_to_drop.push(old);
+        if matches!(&self.video_adjusted, Some((s,r,g,_)) if *s==seq && *r==rot && *g==grade) {
+            return;
+        }
+        let epoch = self.video_epoch;
+        self.video_processing = true;
+        cx.spawn(async move |this, cx| {
+            let img = cx
+                .background_executor()
+                .spawn(async move {
+                    let image = rotate_render_image(&base, rot).unwrap_or(base);
+                    if grade.is_neutral() {
+                        image
+                    } else {
+                        apply_color_adjust(&image, grade).unwrap_or(image)
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.video_processing = false;
+                if epoch == this.video_epoch {
+                    if let Some((.., old)) = this.video_adjusted.replace((seq, rot, grade, img)) {
+                        this.video_frames_to_drop.push(old);
+                    }
+                    cx.notify();
                 }
-            }
-        }
-        match &self.video_adjusted {
-            Some((s, r, a, img)) if *s == seq && *r == rot && *a == self.adjust => img.clone(),
-            _ => base,
-        }
+                this.process_video(cx);
+            });
+        })
+        .detach();
     }
 
     // -- render pieces --------------------------------------------
@@ -3438,34 +3481,14 @@ impl ViewerWindow {
     fn video_stage(&mut self, stage_w: f32, stage_h: f32) -> Option<gpui::Img> {
         let base = self.video_frame_image.clone()?;
         let rot = self.current_rotation();
-        let image = if rot == 0 {
-            base
+        let grade = if self.video_adjust_native {
+            ColorAdjust::default()
         } else {
-            let fresh = matches!(
-                &self.video_rotated,
-                Some((seq, r, _)) if *seq == self.video_frame_seq && *r == rot
-            );
-            if !fresh {
-                if let Some(rotated) = rotate_render_image(&base, rot) {
-                    if let Some((_, _, old)) =
-                        self.video_rotated
-                            .replace((self.video_frame_seq, rot, rotated))
-                    {
-                        self.video_frames_to_drop.push(old);
-                    }
-                }
-            }
-            match &self.video_rotated {
-                Some((seq, r, img)) if *seq == self.video_frame_seq && *r == rot => img.clone(),
-                _ => base,
-            }
+            self.adjust
         };
-        // Skip the per-frame CPU grade when the backend already graded the
-        // pixels (mpv). Otherwise apply it on the CPU (native player).
-        let image = if self.video_adjust_native {
-            image
-        } else {
-            self.graded_video(image, rot)
+        let image = match &self.video_adjusted {
+            Some((_, r, g, img)) if *r == rot && *g == grade => img.clone(),
+            _ => base,
         };
         // The frame (rotated or not) already carries its displayed dims,
         // so layout uses them directly, no manual aspect swap.
@@ -3532,37 +3555,14 @@ impl ViewerWindow {
         match state {
             Some(FrameState::Loaded(f)) => {
                 let rot = self.current_rotation();
-                // Swap the aspect for quarter turns so the rotated image
-                // is fit/zoomed against its post-rotation dimensions.
-                let (dw, dh) = if rot % 2 == 1 {
+                // Processing, including a rotation-only edit, runs on the pool.
+                let processed = self.processed_still(rot);
+                let (dw, dh) = if processed.is_some() && rot % 2 == 1 {
                     (f.h as f32, f.w as f32)
                 } else {
                     (f.w as f32, f.h as f32)
                 };
-                // Prefer the off-thread processed bitmap (grade + denoise +
-                // upscale + sharpen + rotate) when its cached result matches
-                // the live params. Otherwise fall back to the plain frame
-                // (upright, or the one-slot CPU-rotated cache) so something
-                // always shows while a fresh process is still computing.
-                let image = if let Some(p) = self.processed_still(rot) {
-                    p
-                } else if rot == 0 {
-                    f.image.clone()
-                } else {
-                    let fresh = matches!(
-                        &self.rotated,
-                        Some((i, r, _)) if *i == self.index && *r == rot
-                    );
-                    if !fresh {
-                        if let Some(rotated) = rotate_render_image(&f.image, rot) {
-                            self.rotated = Some((self.index, rot, rotated));
-                        }
-                    }
-                    match &self.rotated {
-                        Some((i, r, img)) if *i == self.index && *r == rot => img.clone(),
-                        _ => f.image.clone(),
-                    }
-                };
+                let image = processed.unwrap_or_else(|| f.image.clone());
                 let r = stage::layout(self.to_logical((dw, dh)), (stage_w, stage_h), self.stage);
                 area.child(
                     gpui::img(image)
@@ -4312,9 +4312,15 @@ impl Render for ViewerWindow {
             let _ = window.drop_image(img);
         }
         let private = crate::private_mode::enabled();
+        let resumed = self.private_mode_active && !private;
         self.sync_private_playback(private, cx);
-        if !private {
-            self.sync_video(cx);
+        if resumed {
+            let weak = cx.weak_entity();
+            cx.defer(move |cx| {
+                if !crate::private_mode::enabled() {
+                    let _ = weak.update(cx, |this, cx| this.sync_video(cx));
+                }
+            });
         }
         // The viewer keeps its real chrome, dimensions and playlist position
         // in Private Mode, but never paints personal image/video pixels.

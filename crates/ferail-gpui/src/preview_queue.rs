@@ -35,7 +35,9 @@ impl<T: Eq + Clone> LatestRequestQueue<T> {
     }
 
     pub(crate) fn enqueue(&mut self, request: T) -> Enqueue {
-        if self.active.as_ref() == Some(&request) || self.queued.as_ref() == Some(&request) {
+        if self.queued.as_ref() == Some(&request)
+            || (self.is_active(&request) && self.queued.is_none())
+        {
             return Enqueue::AlreadyScheduled;
         }
         if self.active.is_none() {
@@ -92,6 +94,15 @@ mod tests {
         assert_eq!(q.enqueue("b"), Enqueue::Queued);
         assert_eq!(q.enqueue("b"), Enqueue::AlreadyScheduled);
         assert_eq!(q.counts(), (1, 1));
+    }
+
+    #[test]
+    fn returning_to_cancelled_active_retries_it() {
+        let mut q = LatestRequestQueue::default();
+        assert_eq!(q.enqueue("a"), Enqueue::Start);
+        assert_eq!(q.enqueue("b"), Enqueue::Queued);
+        assert_eq!(q.enqueue("a"), Enqueue::Queued);
+        assert_eq!(q.complete(&"a"), Some("a"));
     }
 
     #[test]

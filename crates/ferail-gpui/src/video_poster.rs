@@ -81,12 +81,39 @@ fn is_bundled_raster(path: &Path) -> bool {
         .is_some_and(|e| RASTER_EXTS.contains(&e.as_str()))
 }
 
+/// Sniff a bounded prefix. Never read a whole movie to decide it needs a poster.
+pub(crate) fn decode_image(path: &Path) -> Option<image::DynamicImage> {
+    ferail_core::path_guard::assert_off_ui_thread("video_poster::decode_image");
+    decode_stream(std::io::BufReader::new(std::fs::File::open(path).ok()?))
+}
+
+pub(crate) fn decode_stream(
+    input: impl std::io::BufRead + std::io::Seek,
+) -> Option<image::DynamicImage> {
+    use image::ImageDecoder;
+    let mut reader = image::ImageReader::new(input).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(50_000);
+    limits.max_image_height = Some(50_000);
+    limits.max_alloc = Some(384 * 1024 * 1024);
+    reader.limits(limits);
+    let decoder = reader.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    if w == 0
+        || h == 0
+        || u64::from(w) * u64::from(h) > 96_000_000
+        || decoder.total_bytes() > 384 * 1024 * 1024
+    {
+        return None;
+    }
+    image::DynamicImage::from_decoder(decoder).ok()
+}
+
 /// Decode + downscale an image file to a `size_px`-bounded RGBA thumbnail.
 /// Blocking (file read + decode): background pool only, same contract as
 /// the Quick Look tier above.
 fn fetch_raster_thumbnail(path: &Path, size_px: u32) -> Option<ThumbPayload> {
-    let bytes = std::fs::read(path).ok()?;
-    let decoded = image::load_from_memory(&bytes).ok()?;
+    let decoded = decode_image(path)?;
     let (w, h) = (decoded.width(), decoded.height());
     let longest = w.max(h).max(1);
     let decoded = if longest > size_px {
@@ -349,7 +376,7 @@ fn fetch_ebook_cover(path: &Path, size_px: u32) -> Option<(Vec<u8>, u32, u32)> {
 fn decode_cover(encoded: &[u8], size_px: u32) -> Option<(Vec<u8>, u32, u32)> {
     // The image crate sniffs the format from the bytes (cover art is almost
     // always JPEG or PNG, both in our decoder feature set).
-    let decoded = image::load_from_memory(encoded).ok()?;
+    let decoded = decode_stream(std::io::Cursor::new(encoded))?;
     // `thumbnail` is a fast box filter that fits the image inside the square
     // without cropping or distorting a non-square cover.
     let rgba = decoded.thumbnail(size_px, size_px).to_rgba8();

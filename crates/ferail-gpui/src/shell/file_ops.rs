@@ -108,7 +108,6 @@ fn copy_file_list_toast(count: usize, recursive: bool) -> gpui::SharedString {
 }
 
 impl Shell {
-    #[cfg(any(target_os = "aros", target_os = "linux"))]
     pub(crate) fn write_native_file_clipboard(
         &mut self,
         items: Vec<(PathBuf, bool)>,
@@ -117,7 +116,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use crate::overlay::Notification;
-        let job = match crate::platform_shell::reserve_file_clipboard() {
+        let job = match crate::file_clipboard::reserve_file_clipboard() {
             Ok(job) => job,
             Err(error) => {
                 window.push_notice(file_op_error_notification(&tr!("Copy"), &error), cx);
@@ -151,7 +150,7 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let result = pending.await;
             let _ = this.update_in(cx, move |this, window, cx| {
-                let update_marker = crate::platform_shell::accept_file_clipboard_result(sequence);
+                let update_marker = crate::file_clipboard::accept_file_clipboard_result(sequence);
                 match result {
                     Ok(()) => {
                         if !update_marker {
@@ -177,7 +176,6 @@ impl Shell {
         .detach();
     }
 
-    #[cfg(any(target_os = "aros", target_os = "linux"))]
     fn read_native_file_clipboard(
         &mut self,
         forced: Option<TransferMode>,
@@ -185,7 +183,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use crate::overlay::Notification;
-        let job = match crate::platform_shell::reserve_file_clipboard() {
+        let job = match crate::file_clipboard::reserve_file_clipboard() {
             Ok(job) => job,
             Err(error) => {
                 window.push_notice(file_op_error_notification(&tr!("Paste"), &error), cx);
@@ -205,13 +203,29 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let result = pending.await;
             let _ = this.update_in(cx, move |this, window, cx| {
-                #[cfg(target_os = "linux")]
                 if this.active_tab().current_dir != destination {
                     return;
                 }
-                let update_marker = crate::platform_shell::accept_file_clipboard_result(sequence);
+                let update_marker = crate::file_clipboard::accept_file_clipboard_result(sequence);
                 match result {
                     Ok((sources, operation)) => {
+                        #[cfg(target_os = "macos")]
+                        let operation = {
+                            let cut = this.process.cut_marker.borrow();
+                            if !cut.is_empty()
+                                && cut.len() == sources.len()
+                                && sources
+                                    .iter()
+                                    .collect::<std::collections::HashSet<_>>()
+                                    .len()
+                                    == cut.len()
+                                && sources.iter().all(|p| cut.contains(p))
+                            {
+                                crate::platform_shell::ClipboardFileOperation::Move
+                            } else {
+                                operation
+                            }
+                        };
                         if update_marker {
                             if operation == crate::platform_shell::ClipboardFileOperation::Move {
                                 *this.process.cut_marker.borrow_mut() = sources.iter().cloned().collect();
@@ -220,7 +234,7 @@ impl Shell {
                             }
                         }
                         if sources.is_empty() {
-                            #[cfg(target_os = "linux")]
+                            #[cfg(not(target_os = "aros"))]
                             if forced.is_none() {
                                 if let Some(image) = clipboard_image(cx) {
                                     this.paste_clipboard_image(image, window, cx);
@@ -290,7 +304,6 @@ impl Shell {
             return;
         }
         self.record_clipboard_history(&items, false);
-        #[cfg(any(target_os = "aros", target_os = "linux"))]
         {
             self.write_native_file_clipboard(
                 items,
@@ -298,31 +311,6 @@ impl Shell {
                 window,
                 cx,
             );
-        }
-        #[cfg(not(any(target_os = "aros", target_os = "linux")))]
-        {
-            let refs: Vec<(&std::path::Path, bool)> =
-                items.iter().map(|(p, d)| (p.as_path(), *d)).collect();
-            if !crate::platform_shell::clipboard_copy_file_urls(&refs) {
-                window.push_notice(
-                    Notification::error(tr!(
-                        "File clipboard isn't available on this platform yet."
-                    )),
-                    cx,
-                );
-                return;
-            }
-            // A fresh Copy cancels any pending Cut.
-            self.process.cut_marker.borrow_mut().clear();
-            let msg = match items.as_slice() {
-                [(single, _)] => tr!(
-                    "Copied \u{201c}{name}\u{201d}",
-                    name = single.file_name().unwrap_or_default().to_string_lossy()
-                ),
-                many => trn!("Copied {n} item", "Copied {n} items", many.len()),
-            };
-            window.push_notice(Notification::success(msg), cx);
-            cx.notify();
         }
     }
 
@@ -361,7 +349,6 @@ impl Shell {
             return;
         }
         self.record_clipboard_history(&items, true);
-        #[cfg(any(target_os = "aros", target_os = "linux"))]
         {
             self.write_native_file_clipboard(
                 items,
@@ -369,33 +356,6 @@ impl Shell {
                 window,
                 cx,
             );
-        }
-        #[cfg(not(any(target_os = "aros", target_os = "linux")))]
-        {
-            let refs: Vec<(&std::path::Path, bool)> =
-                items.iter().map(|(p, d)| (p.as_path(), *d)).collect();
-            if !crate::platform_shell::clipboard_cut_file_urls(&refs) {
-                // Don't dim rows for a Cut that can never complete its
-                // move: the stub platform has no file clipboard.
-                window.push_notice(
-                    Notification::error(tr!(
-                        "File clipboard isn't available on this platform yet."
-                    )),
-                    cx,
-                );
-                return;
-            }
-            let paths: Vec<PathBuf> = items.into_iter().map(|(p, _)| p).collect();
-            let msg = match paths.as_slice() {
-                [single] => tr!(
-                    "Cut \u{201c}{name}\u{201d}",
-                    name = single.file_name().unwrap_or_default().to_string_lossy()
-                ),
-                many => trn!("Cut {n} item", "Cut {n} items", many.len()),
-            };
-            *self.process.cut_marker.borrow_mut() = paths.into_iter().collect();
-            window.push_notice(Notification::info(msg), cx);
-            cx.notify();
         }
     }
 
@@ -411,44 +371,8 @@ impl Shell {
         if self.reject_platform_filesystem_command(window, cx) {
             return;
         }
-        #[cfg(any(target_os = "aros", target_os = "linux"))]
         {
             self.read_native_file_clipboard(None, window, cx);
-        }
-        #[cfg(not(any(target_os = "aros", target_os = "linux")))]
-        {
-            use crate::overlay::Notification;
-            let (sources, clipboard_operation) =
-                crate::platform_shell::clipboard_read_file_urls_with_operation();
-            if sources.is_empty() {
-                // No files, but a picture (a screenshot, an image copied from a
-                // browser or an editor): paste it as a new image file. Files win
-                // when both are there, because copying a file in Finder also
-                // puts its icon on the clipboard.
-                if let Some(image) = clipboard_image(cx) {
-                    self.paste_clipboard_image(image, window, cx);
-                    return;
-                }
-                window.push_notice(
-                    Notification::info(tr!("No files or image on the clipboard")),
-                    cx,
-                );
-                return;
-            }
-            // Pasting the exact set that was Cut → move + clear the mark.
-            let cut = self.process.cut_marker.borrow().clone();
-            let is_cut_set = !cut.is_empty()
-                && cut.len() == sources.len()
-                && cut.iter().all(|p| sources.contains(p));
-            let mode = if is_cut_set
-                || clipboard_operation == crate::platform_shell::ClipboardFileOperation::Move
-            {
-                TransferMode::Move
-            } else {
-                TransferMode::Copy
-            };
-            let dest = self.active_tab().current_dir.clone();
-            self.spawn_transfer_op(sources, dest, mode, window, cx);
         }
     }
 
@@ -698,22 +622,8 @@ impl Shell {
         if self.reject_platform_filesystem_command(window, cx) {
             return;
         }
-        #[cfg(any(target_os = "aros", target_os = "linux"))]
         {
             self.read_native_file_clipboard(Some(mode), window, cx);
-        }
-        #[cfg(not(any(target_os = "aros", target_os = "linux")))]
-        {
-            use crate::overlay::Notification;
-            // Pasteboard read is a semantic event (action handler), same
-            // boundary as Quick Look, never from render.
-            let sources = crate::platform_shell::clipboard_read_file_urls();
-            if sources.is_empty() {
-                window.push_notice(Notification::info(tr!("No files on the clipboard")), cx);
-                return;
-            }
-            let dest = self.active_tab().current_dir.clone();
-            self.spawn_transfer_op(sources, dest, mode, window, cx);
         }
     }
 
@@ -1077,7 +987,7 @@ impl Shell {
             // consume ~nothing, so they skip the check. Resolving the
             // volume relationship here also lets an Auto drag-drop
             // relabel from generic "Transferring" to "Moving"/"Copying".
-            let (all_same_pre, space) = {
+            let (plan, all_same_pre, space, conflicting, presets) = {
                 let sources = plan.sources.clone();
                 let dest_dir = plan.dest_dir.clone();
                 let total = plan.total_bytes;
@@ -1089,7 +999,15 @@ impl Shell {
                         } else {
                             engine::available_space(&dest_dir).map(|avail| (avail, total))
                         };
-                        (all_same, space)
+                        let names: std::collections::HashSet<_> = plan.conflicts.iter()
+                            .filter_map(|p| p.file_name()).collect();
+                        let conflicting: Vec<_> = if sources.iter().all(|s| s.parent() == Some(&dest_dir)) {
+                            Vec::new()
+                        } else {
+                            sources.into_iter().filter(|s| !presets.contains_key(s)
+                                && s.file_name().is_some_and(|n| names.contains(n))).collect()
+                        };
+                        (plan, all_same, space, conflicting, presets)
                     })
                     .await
             };
@@ -1134,23 +1052,6 @@ impl Shell {
             // an "apply to the rest" shortcut that fills the remainder
             // with that choice. The map is keyed by source path; the
             // engine consults it per item (only on an actual collision).
-            let same_dir = sources.iter().all(|s| s.parent() == Some(dest.as_path()));
-            let conflicting: Vec<PathBuf> = if same_dir {
-                Vec::new()
-            } else {
-                sources
-                    .iter()
-                    .filter(|s| !presets.contains_key(*s))
-                    .filter(|s| {
-                        s.file_name()
-                            .map(|n| {
-                                plan.conflicts.iter().any(|c| c == &plan.dest_dir.join(n))
-                            })
-                            .unwrap_or(false)
-                    })
-                    .cloned()
-                    .collect()
-            };
             let dest_label = dest
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -1379,9 +1280,9 @@ impl Shell {
                                         outcome.created.clone(),
                                     ));
                                 }
-                                TransferMode::Copy if outcome.replaced == 0 => {
+                                TransferMode::Copy if outcome.replaced == 0 && outcome.snapshots.len() == outcome.created.len() => {
                                     this.push_undo(UndoOp::RemoveCreated(
-                                        outcome.created.iter().map(|(_, d)| d.clone()).collect(),
+                                        outcome.snapshots.clone(),
                                     ));
                                 }
                                 _ => {}
@@ -2393,6 +2294,7 @@ impl Shell {
                     .tool_result
                     .as_ref()
                     .is_some_and(|s| s.archive_mode().is_some());
+                tab.clear_duplicate_results();
                 tab.tool_result = None;
                 released = true;
             }
@@ -3704,10 +3606,7 @@ impl Shell {
                                 ));
                                 continue;
                             }
-                            #[cfg(target_os = "aros")]
                             let renamed = ferail_fs_native::rename::rename_no_replace(path, &target);
-                            #[cfg(not(target_os = "aros"))]
-                            let renamed = std::fs::rename(path, &target);
                             match renamed {
                                 Ok(()) => {
                                     if let Ok(db) = db.lock() {
@@ -4540,11 +4439,8 @@ impl Shell {
         self.spawn_file_op_with_settled(
             parent,
             move || {
-                #[cfg(target_os = "aros")]
                 let renamed =
                     ferail_fs_native::rename::rename_no_replace(&op_old_path, &op_new_path);
-                #[cfg(not(target_os = "aros"))]
-                let renamed = std::fs::rename(&op_old_path, &op_new_path);
                 renamed.map_err(|e| e.to_string())?;
                 Ok(vec![op_new_path])
             },
@@ -5337,9 +5233,13 @@ impl Shell {
         cx.spawn(async move |_this, cx| {
             let prog_for_op = prog.clone();
             let cancel_for_op = cancel.clone();
-            let result = cx
+            let (result, snapshots, undo) = cx
                 .background_executor()
-                .spawn(async move { op(&prog_for_op, &cancel_for_op) })
+                .spawn(async move {
+                    let result = op(&prog_for_op, &cancel_for_op);
+                    let snapshots = undo.snapshots(&result);
+                    (result, snapshots, undo)
+                })
                 .await;
             done.store(true, AtomicOrdering::Relaxed);
 
@@ -5348,7 +5248,6 @@ impl Shell {
             let error = result.as_ref().err().cloned();
 
             let surfaced = if let Some(shell) = weak.upgrade() {
-                let created_for_undo = created.clone();
                 shell.update(cx, move |this, cx| {
                     let surfaced = {
                         let mut reg = this.process.tasks.borrow_mut();
@@ -5366,7 +5265,7 @@ impl Shell {
                         }
                     };
                     if error.is_none() && !cancelled {
-                        undo.push(this, created_for_undo);
+                        undo.push(this, snapshots);
                     }
                     if let Some(settled) = on_settled {
                         settled(error.is_none() && !cancelled, this, cx);
@@ -5977,10 +5876,7 @@ impl Shell {
                         Ok(path) => path,
                         Err(error) => return cleanup(Err(error.to_string())),
                     };
-                    #[cfg(target_os = "aros")]
                     let published = ferail_fs_native::rename::rename_no_replace(&staged, &target);
-                    #[cfg(not(target_os = "aros"))]
-                    let published = std::fs::rename(&staged, &target);
                     if let Err(e) = published {
                         return cleanup(Err(e.to_string()));
                     }
@@ -6422,7 +6318,8 @@ fn clipboard_image_file(image: gpui::Image) -> Result<(Vec<u8>, &'static str), S
         F::Svg => keep("svg"),
         F::Ico => keep("ico"),
         F::Tiff | F::Bmp | F::Pnm => {
-            let decoded = image::load_from_memory(&image.bytes).map_err(|e| e.to_string())?;
+            let decoded = crate::video_poster::decode_stream(std::io::Cursor::new(&image.bytes))
+                .ok_or_else(|| "Unsupported or oversized image".to_owned())?;
             let mut png = Vec::new();
             decoded
                 .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)

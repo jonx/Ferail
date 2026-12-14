@@ -14,6 +14,7 @@
 //! Visuals stay what `SidebarMenu` gave: the per-location glyph, the iCloud
 //! badge for Desktop/Documents, and the §5 favorited star.
 
+use crate::file_list::FileDragTarget as _;
 use crate::multi_table::context_menu::FittedContextMenuExt as _;
 use std::path::PathBuf;
 
@@ -635,13 +636,13 @@ fn render_location_row(
         })
         // Files dropped on a Location transfer into that folder, through the
         // same engine the file list uses.
-        .drag_over::<gpui::ExternalPaths>(move |style, _payload, _window, cx| {
+        .files_drag_over(move |style, _payload, _window, cx| {
             style
                 .border_1()
                 .border_color(cx.theme().accent)
                 .bg(cx.theme().accent.opacity(0.12))
         })
-        .on_drop(move |paths: &gpui::ExternalPaths, window, cx| {
+        .on_files_drop(move |paths: &gpui::ExternalPaths, window, cx| {
             let Some(s) = shell_for_drop.upgrade() else {
                 return;
             };
@@ -667,7 +668,7 @@ fn render_location_row(
                 };
                 let dest = dest.clone();
                 let archive = drag.archive.clone();
-                let entries = drag.entries.clone();
+                let entries = drag.entries.to_vec();
                 let password = drag.password.clone();
                 s.update(cx, |shell, cx| {
                     shell
@@ -705,7 +706,7 @@ fn render_location_row(
                 s.update(cx, |shell, cx| {
                     shell.extract_archive_entries_into(
                         drag.archive,
-                        drag.entries,
+                        drag.entries.to_vec(),
                         dest,
                         drag.password,
                         window,

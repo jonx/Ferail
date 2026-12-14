@@ -3700,7 +3700,6 @@ impl DiskUsageView {
         if items.is_empty() {
             return;
         }
-        #[cfg(any(target_os = "aros", target_os = "linux"))]
         {
             if let Some(shell) = self.shell.clone() {
                 let items = items.into_iter().map(|(p, d, _)| (p, d)).collect();
@@ -3714,7 +3713,7 @@ impl DiskUsageView {
                 });
             } else {
                 let items = items.into_iter().map(|(p, d, _)| (p, d)).collect();
-                let pending = crate::platform_shell::reserve_file_clipboard().and_then(|job| {
+                let pending = crate::file_clipboard::reserve_file_clipboard().and_then(|job| {
                     let sequence = job.sequence();
                     job.begin_write(items, crate::platform_shell::ClipboardFileOperation::Copy)
                         .map(|pending| (sequence, pending))
@@ -3725,7 +3724,7 @@ impl DiskUsageView {
                             let result = pending.await;
                             let _ = this.update_in(cx, move |_, window, cx| {
                                 let current =
-                                    crate::platform_shell::accept_file_clipboard_result(sequence);
+                                    crate::file_clipboard::accept_file_clipboard_result(sequence);
                                 match result {
                                     Ok(()) => {
                                         if current {
@@ -3748,29 +3747,6 @@ impl DiskUsageView {
                     }
                 }
             }
-        }
-        #[cfg(not(any(target_os = "aros", target_os = "linux")))]
-        {
-            let refs: Vec<(&std::path::Path, bool)> =
-                items.iter().map(|(p, d, _)| (p.as_path(), *d)).collect();
-            if !crate::platform_shell::clipboard_copy_file_urls(&refs) {
-                window.push_notice(
-                    Notification::error(tr!(
-                        "File clipboard isn't available on this platform yet."
-                    )),
-                    cx,
-                );
-                return;
-            }
-            let msg = if items.len() == 1 {
-                tr!(
-                    "Copied \u{201C}{name}\u{201D}",
-                    name = items[0].0.file_name().unwrap_or_default().to_string_lossy()
-                )
-            } else {
-                trn!("Copied {n} item", "Copied {n} items", items.len())
-            };
-            window.push_notice(Notification::success(msg), cx);
         }
     }
 

@@ -9,6 +9,18 @@ snapshot version the gpui-component release declares in its own workspace
 manifest (`gpui = { package = "gpui-pre", version = "=…" }`). Two snapshots in
 the graph are two incompatible GPUIs.
 
+## 2026-12-15 - Ferail 0.8.2
+
+- Migrate ZIP processing to zip 9.9.0, including the AES reader and
+  checked entry names. Switch 7z handling to sevenz-rust2 0.28.0.
+- Update rusqlite to 0.41.1 and bundled libsqlite3-sys to 0.39.1.
+- Refresh the locked TLS, HTTP, JSON, URL and crossbeam dependencies.
+  The two 1.0.12 root certificate bundles have a version-specific license
+  allowance and ship their license in THIRD-PARTY-NOTICES.md.
+- Retire three obsolete RustSec exceptions. Track maintenance notices
+  for chrono, rustybuzz, zbus_names, zvariant and zvariant_derive until
+  their upstream consumers migrate.
+
 ## 2026-10-09 - gpui-component 0.7.1 and GPUI `gpui-pre` 0.3.8 from crates.io
 
 - gpui-component `e8f54eb` (git, 0.5.2) → **0.7.1** from crates.io. The

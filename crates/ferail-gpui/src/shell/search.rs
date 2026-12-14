@@ -553,6 +553,7 @@ impl Shell {
             .is_some_and(|surface| surface.flat_mode().is_some())
         {
             let root = self.tabs[idx].current_dir.clone();
+            self.tabs[idx].clear_duplicate_results();
             self.tabs[idx].tool_result = None;
             self.load_path_for_tab(tab_id, root, cx);
         } else {
@@ -611,6 +612,7 @@ impl Shell {
         self.tabs[idx].range_live = false;
         self.tabs[idx].filtered_out.clear();
         self.tabs[idx].view_mode = crate::grid::ViewMode::List;
+        self.tabs[idx].clear_duplicate_results();
         self.tabs[idx].tool_result = Some(ToolResultSurface::flat(root.clone()));
 
         let id_base = next_flat_id_base();
@@ -892,6 +894,7 @@ impl Shell {
         // don't describe a folder the user has navigated past.
         self.tabs[idx].hidden_summary = Default::default();
         self.tabs[idx].filter_summary = Default::default();
+        self.tabs[idx].clear_duplicate_results();
         self.tabs[idx].tool_result = Some(ToolResultSurface::search(
             needle.clone(),
             root.clone(),
@@ -1115,6 +1118,7 @@ impl Shell {
         {
             return;
         }
+        self.tabs[idx].clear_duplicate_results();
         self.tabs[idx].tool_result = None;
         let path = self.tabs[idx].current_dir.clone();
         self.load_path_for_tab(tab_id, path, cx);

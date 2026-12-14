@@ -56,11 +56,11 @@ kamadak-exif = "0.6"
 #   exist on a clean Mac, so the shipped app dies at launch with a dyld
 #   "Library not loaded" abort. "static" vendors and builds liblzma in.
 #   scripts/package-mac.sh re-checks this with otool before packaging.
-# - sevenz-rust: 7z read/extract only (no write path exposed in v1).
+# - sevenz-rust2: read, extract and create 7z archives.
 # "time" makes the writer stamp entries with the real current time; without it
 # every archive we create records the 1980 DOS epoch. The `time` crate is
 # already in the graph, so this costs no new dependency.
-zip = { version = "2", default-features = false, features = ["deflate", "bzip2", "aes-crypto", "time"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate", "bzip2", "aes-crypto", "time"] }
 # Patched to vendor/tar in the workspace manifest: upstream has no AROS arm
 # for its path<->bytes / symlink / permission helpers.
 tar = "0.4"
@@ -70,7 +70,7 @@ bzip2 = "0.6"
 # it was an unimplemented, undeclared stub, which is what liblzma's
 # mythread.h tripped over.
 xz2 = { version = "0.1", features = ["static"] }
-sevenz-rust = "0.6"
+sevenz-rust = { package = "sevenz-rust2", version = "0.28", features = ["deflate"] }
 # LHA/LZH read + extract (Amiga/Aminet's native archive format). Pure Rust and
 # no C, so it builds for every target including AROS - but `default-features`
 # must stay off: delharc's `std` feature turns on `chrono/clock`, which reaches

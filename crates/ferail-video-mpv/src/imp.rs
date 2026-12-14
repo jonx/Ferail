@@ -650,7 +650,7 @@ impl VideoStream for MpvStream {
             return None;
         }
         let (w, h) = (self.prop_i64("dwidth"), self.prop_i64("dheight"));
-        if w == 0 || h == 0 {
+        if w == 0 || h == 0 || w > 32768 || h > 32768 || u64::from(w) * u64::from(h) > 8192 * 8192 {
             return None;
         }
         let len = w as usize * h as usize * 4;

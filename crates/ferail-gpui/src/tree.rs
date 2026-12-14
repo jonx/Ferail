@@ -19,12 +19,9 @@
 //!   `cx.stop_propagation()` so the row's navigate handler doesn't
 //!   also fire).
 //!
-//! Lazy enumeration: `Shell::ensure_tree_children` runs
-//! `std::fs::read_dir` once per expanded path, caches the result. The
-//! current implementation is synchronous because the existing
-//! `Shell::load_path` is too, moving both to a background-executor
-//! pipeline is a unified follow-on (streaming enumeration).
+//! Expanded paths use the background tree loader. Rendering reads its cache.
 
+use crate::file_list::FileDragTarget as _;
 use crate::multi_table::context_menu::FittedContextMenuExt as _;
 use crate::text::{IconScale as _, TextScale as _};
 use std::cell::RefCell;
@@ -688,8 +685,8 @@ pub(crate) fn render_tree_row(
     let native_drop_shell = shell.clone();
     let native_drop_dest = path.clone();
     row = row
-        .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().accent.opacity(0.12)))
-        .on_drop(move |paths: &ExternalPaths, window, cx| {
+        .files_drag_over(|style, _, _, cx| style.bg(cx.theme().accent.opacity(0.12)))
+        .on_files_drop(move |paths: &ExternalPaths, window, cx| {
             let Some(shell) = drop_shell.upgrade() else {
                 return;
             };
@@ -713,7 +710,7 @@ pub(crate) fn render_tree_row(
                 };
                 let dest = archive_drop_dest.clone();
                 let archive = drag.archive.clone();
-                let entries = drag.entries.clone();
+                let entries = drag.entries.to_vec();
                 let password = drag.password.clone();
                 shell.update(cx, |this, cx| {
                     this.extract_archive_entries_into(archive, entries, dest, password, window, cx);
@@ -740,7 +737,7 @@ pub(crate) fn render_tree_row(
             shell.update(cx, |this, cx| {
                 this.extract_archive_entries_into(
                     drag.archive,
-                    drag.entries,
+                    drag.entries.to_vec(),
                     dest,
                     drag.password,
                     window,
@@ -756,7 +753,7 @@ pub(crate) fn render_tree_row(
         let archive_hover_shell = shell.clone();
         let archive_hover_path = path.clone();
         row = row
-            .on_drag_move(move |e: &gpui::DragMoveEvent<ExternalPaths>, _window, cx| {
+            .on_files_move(move |e: &crate::file_list::FilesMove, _window, cx| {
                 if !e.bounds.contains(&e.event.position) {
                     return;
                 }

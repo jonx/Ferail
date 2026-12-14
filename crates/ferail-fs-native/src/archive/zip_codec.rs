@@ -36,7 +36,7 @@ pub(super) fn read_toc(archive: &Path, _password: Option<&str>) -> Result<Toc, A
         let encrypted = entry.encrypted();
         needs_password |= encrypted;
         entries.push(ArchiveEntry {
-            path: entry.name().to_string(),
+            path: entry.name().map_err(map_zip_err)?.into_owned(),
             is_dir: entry.is_dir(),
             uncompressed_size: Some(entry.size()),
             compressed_size: Some(entry.compressed_size()),
@@ -102,7 +102,12 @@ pub(super) fn read_entry_bytes(
     for i in 0..count {
         let (name, is_dir, encrypted, size) = {
             let e = zipf.by_index_raw(i).map_err(map_zip_err)?;
-            (e.name().to_string(), e.is_dir(), e.encrypted(), e.size())
+            (
+                e.name().map_err(map_zip_err)?.into_owned(),
+                e.is_dir(),
+                e.encrypted(),
+                e.size(),
+            )
         };
         if name != entry || is_dir {
             continue;
@@ -120,7 +125,12 @@ pub(super) fn read_entry_bytes(
             zipf.by_index(i).map_err(map_zip_err)?
         };
         let mut buf = Vec::with_capacity(size as usize);
-        f.read_to_end(&mut buf)?;
+        f.by_ref()
+            .take(cap.saturating_add(1))
+            .read_to_end(&mut buf)?;
+        if buf.len() as u64 > cap {
+            return Ok(None);
+        }
         return Ok(Some(buf));
     }
     Ok(None)
@@ -148,7 +158,7 @@ pub(super) fn extract(
     let mut total_files = 0u64;
     for i in 0..count {
         let e = zipf.by_index_raw(i).map_err(map_zip_err)?;
-        if !e.is_dir() && sel.includes(e.name()) {
+        if !e.is_dir() && sel.includes(&e.name().map_err(map_zip_err)?) {
             total_bytes += e.size();
             total_files += 1;
         }
@@ -164,7 +174,7 @@ pub(super) fn extract(
         let (name, is_dir, encrypted, unix_mode) = {
             let e = zipf.by_index_raw(i).map_err(map_zip_err)?;
             (
-                e.name().to_string(),
+                e.name().map_err(map_zip_err)?.into_owned(),
                 e.is_dir(),
                 e.encrypted(),
                 e.unix_mode(),
@@ -210,7 +220,7 @@ pub(super) fn extract(
 /// Build the per-entry write options from the create options: compression
 /// method + level, plus AES-256 when a password is set. The password is
 /// borrowed, so the options carry its lifetime (not `'static`).
-fn entry_options(opts: CreateOptions<'_>) -> zip::write::FileOptions<'_, ()> {
+fn entry_options(opts: CreateOptions<'_>) -> zip::write::FileOptions<'_, '_, ()> {
     use zip::write::SimpleFileOptions;
     use zip::CompressionMethod;
     let mut o = SimpleFileOptions::default();
@@ -292,7 +302,9 @@ pub(super) fn append(
         .create_new(true)
         .open(&temp)?;
     let mut writer = zip::ZipWriter::new(output);
-    writer.set_raw_comment(source_comment.into_boxed_slice());
+    writer
+        .set_raw_comment(source_comment.into_boxed_slice())
+        .map_err(map_zip_err)?;
 
     // Carry the original members over in their already-compressed form.
     let mut copied = 0usize;
@@ -403,14 +415,16 @@ pub(super) fn rewrite(
         .create_new(true)
         .open(&temp)?;
     let mut writer = zip::ZipWriter::new(output);
-    writer.set_raw_comment(source_comment.into_boxed_slice());
+    writer
+        .set_raw_comment(source_comment.into_boxed_slice())
+        .map_err(map_zip_err)?;
 
     let mut names = std::collections::HashSet::<String>::new();
     let mut source_accounted = 0u64;
     for index in 0..source.len() {
         super::check_cancel(cancel)?;
         let entry = source.by_index_raw(index).map_err(map_zip_err)?;
-        let original = entry.name().to_string();
+        let original = entry.name().map_err(map_zip_err)?.into_owned();
         if path_matches_any(&original, &plan.removals) {
             let compressed = entry.compressed_size();
             source_accounted = source_accounted.saturating_add(compressed);

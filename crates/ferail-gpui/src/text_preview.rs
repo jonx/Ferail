@@ -59,6 +59,7 @@ pub struct TextPreviewCache {
     by_path: HashMap<PathBuf, TextPreviewState>,
     order: Vec<PathBuf>,
     requests: LatestRequestQueue<PathBuf>,
+    owner: Option<gpui::WeakEntity<Shell>>,
     active_cancel: Option<Arc<AtomicBool>>,
 }
 
@@ -74,6 +75,7 @@ impl TextPreviewCache {
             by_path: HashMap::new(),
             order: Vec::new(),
             requests: LatestRequestQueue::default(),
+            owner: None,
             active_cancel: None,
         }
     }
@@ -149,20 +151,16 @@ impl TextPreviewCache {
 /// retry storms). Mirrors `preview::request`; call sites already hold
 /// `&mut Shell`.
 pub fn request(shell: &mut Shell, path: PathBuf, cx: &mut gpui::Context<Shell>) {
-    if shell
-        .process
-        .text_preview_cache
-        .borrow()
-        .get(&path)
-        .is_some()
-    {
-        return;
-    }
-    let enqueue = shell
-        .process
-        .text_preview_cache
-        .borrow_mut()
-        .enqueue_request(path.clone());
+    let enqueue = {
+        let mut cache = shell.process.text_preview_cache.borrow_mut();
+        if let Some(state) = cache.get(&path) {
+            if !matches!(state, TextPreviewState::Pending) || !cache.requests.is_active(&path) {
+                return;
+            }
+        }
+        cache.owner = Some(cx.weak_entity());
+        cache.enqueue_request(path.clone())
+    };
     if !matches!(enqueue, Enqueue::Start) {
         return;
     }
@@ -207,6 +205,7 @@ fn read_text_preview_cancellable(
     if cancel.load(Ordering::Relaxed) {
         return Err(());
     }
+    ferail_core::path_guard::assert_off_ui_thread("read_text_preview");
     let mut f = std::fs::File::open(path).map_err(|_| ())?;
     let mut buf = vec![0u8; MAX_BYTES];
     let n = f.read(&mut buf).map_err(|_| ())?;
@@ -368,7 +367,13 @@ async fn apply_result(
         }
         cache.complete_request(&path)
     };
-    let Some(shell) = weak.upgrade() else { return };
+    if let Some(shell) = weak.upgrade() {
+        shell.update(cx, |_, cx| cx.notify());
+    }
+    let owner = process.text_preview_cache.borrow_mut().owner.take();
+    let Some(shell) = owner.and_then(|owner| owner.upgrade()) else {
+        return;
+    };
     shell.update(cx, |shell, cx| {
         cx.notify();
         if let Some(next) = next {

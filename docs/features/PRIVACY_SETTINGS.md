@@ -16,7 +16,7 @@ files the user browses, and erases it on request. It is unrelated to
 | File details (type, checksums, download origin) | `metadata.db`, `files` | retention |
 | Folder sizes | `metadata.db`, `folder_sizes` | retention |
 | Where trashed items came from | `metadata.db`, `put_back` | retention |
-| Last folder and open tabs | `gpui-state.txt`, `last_dir`, `tab`, `tab_active` | Reopen the last session |
+| Last folder and open tabs | `gpui-state.txt`, `last_dir_v2`, `tab_v2`, `tab_active` | Reopen the last session |
 | Crash, freeze and issue reports | `reports/` | Keep reports for |
 | Recently copied or cut paths | memory only, never on disk | Keep Paste from History for |
 | Thumbnails | the operating system's own cache | Use the system thumbnail service |
@@ -65,7 +65,13 @@ index of the front tab. Tool tabs (search, duplicates, an archive, Disk
 Usage) are results, not places, and are left out. Split View is not part of
 the session.
 
-Only the launch window restores. It boots on `last_dir` as before; the other
+The settings reader accepts legacy paths. New session paths and exclusion
+prefixes use hex-encoded native bytes on Unix and UTF-16 units on Windows.
+This preserves whitespace and non-Unicode names. Saving and loading both
+apply exclusions. Browsing writes pause during a policy change and stay
+paused if SQLite cannot set up the requested memory tables.
+
+Only the launch window restores. It boots on the last folder. The other
 tabs are created on either side of it and each validates its folder on the
 background executor with the same bounded probe. A folder that no longer
 exists does not come back as a tab. At most 32 tabs are restored. Opening

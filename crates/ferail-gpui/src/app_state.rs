@@ -30,7 +30,7 @@ pub const DEFAULT_RETENTION_DAYS: u32 = 90;
 /// not open hundreds of directory loads at launch.
 pub const MAX_SESSION_TABS: usize = 32;
 #[cfg(not(target_os = "aros"))]
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Mutex, OnceLock};
 
 const FILENAME: &str = "gpui-state.txt";
@@ -46,29 +46,41 @@ fn cache() -> &'static Mutex<Option<AppState>> {
 /// coalesce: the thread drains the queue and writes only the newest
 /// serialization.
 #[cfg(not(target_os = "aros"))]
-fn writer() -> &'static Sender<String> {
-    static WRITER: OnceLock<Sender<String>> = OnceLock::new();
+fn writer() -> &'static SyncSender<Option<std::sync::mpsc::Sender<()>>> {
+    type Signal = Option<std::sync::mpsc::Sender<()>>;
+    static WRITER: OnceLock<SyncSender<Signal>> = OnceLock::new();
     WRITER.get_or_init(|| {
-        let (tx, rx) = channel::<String>();
-        let spawned = std::thread::Builder::new()
+        let (tx, rx) = sync_channel::<Signal>(1);
+        let _ = std::thread::Builder::new()
             .name("app-state-writer".into())
             .spawn(move || {
-                while let Ok(mut latest) = rx.recv() {
-                    while let Ok(newer) = rx.try_recv() {
-                        latest = newer;
+                while let Ok(signal) = rx.recv() {
+                    if let Some(ack) = signal {
+                        let _ = ack.send(());
+                    } else {
+                        let state = load();
+                        write_atomic(&serialize(&state));
                     }
-                    write_atomic(&latest);
                 }
-            })
-            .is_ok();
-        if !spawned {
-            // Writer thread failed to spawn (resource exhaustion):
-            // fall back to synchronous writes by keeping a detached
-            // receiver-less channel: sends fail, and save() writes
-            // inline below via the send error path.
-        }
+            });
         tx
     })
+}
+
+/// Drain the last save only after the GPUI event loop has exited.
+#[cfg(not(target_os = "aros"))]
+pub(crate) struct WriterSession;
+#[cfg(not(target_os = "aros"))]
+impl Drop for WriterSession {
+    fn drop(&mut self) {
+        if save_generation() == 0 {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        if writer().send(Some(tx)).is_ok() {
+            let _ = rx.recv();
+        }
+    }
 }
 
 #[cfg(target_os = "aros")]
@@ -112,9 +124,28 @@ fn write_atomic(contents: &str) {
     }
     // Temp + rename: a crash mid-write leaves either the old file or
     // the new one, never a truncated half.
-    let tmp = dir.join(format!("{FILENAME}.tmp"));
-    if std::fs::write(&tmp, contents).is_ok() {
-        let _ = std::fs::rename(&tmp, dir.join(FILENAME));
+    use std::io::Write;
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{FILENAME}.{}-{id}.tmp", std::process::id()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    if let Ok(mut file) = opts.open(&tmp) {
+        let written = file
+            .write_all(contents.as_bytes())
+            .and_then(|_| file.sync_all());
+        drop(file);
+        if written
+            .and_then(|_| std::fs::rename(&tmp, dir.join(FILENAME)))
+            .is_err()
+        {
+            let _ = std::fs::remove_file(tmp);
+        }
     }
 }
 
@@ -451,7 +482,7 @@ pub fn load() -> AppState {
     }
     let loaded = load_from_disk();
     if let Ok(mut guard) = cache().lock() {
-        *guard = Some(loaded.clone());
+        return guard.get_or_insert(loaded).clone();
     }
     loaded
 }
@@ -463,7 +494,63 @@ fn load_from_disk() -> AppState {
     let Ok(text) = std::fs::read_to_string(dir.join(FILENAME)) else {
         return AppState::default();
     };
-    parse(&text)
+    let mut state = parse(&text);
+    crate::privacy::Policy::from_state(&state).filter_session(&mut state);
+    state
+}
+
+// Versioned native paths keep line breaks, trailing spaces, Unix bytes
+// and unpaired UTF-16 code units out of the line-oriented settings syntax.
+fn encode_path(path: &std::path::Path) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        for b in path.as_os_str().as_bytes() {
+            let _ = write!(out, "{b:02x}");
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        for w in path.as_os_str().encode_wide() {
+            let _ = write!(out, "{w:04x}");
+        }
+    }
+    out
+}
+
+fn decode_path(value: &str) -> Option<PathBuf> {
+    if value.is_empty() || !value.is_ascii() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        if !value.len().is_multiple_of(2) {
+            return None;
+        }
+        let bytes = (0..value.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&value[i..i + 2], 16))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        Some(std::ffi::OsString::from_vec(bytes).into())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        if !value.len().is_multiple_of(4) {
+            return None;
+        }
+        let units = (0..value.len())
+            .step_by(4)
+            .map(|i| u16::from_str_radix(&value[i..i + 4], 16))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        Some(std::ffi::OsString::from_wide(&units).into())
+    }
 }
 
 fn parse(text: &str) -> AppState {
@@ -475,13 +562,24 @@ fn parse(text: &str) -> AppState {
         let key = k.trim();
         let val = v.trim();
         match key {
+            "last_dir_v2" => out.last_dir = decode_path(val),
+            "tab_v2" if out.session_tabs.len() < MAX_SESSION_TABS => {
+                out.session_tabs.extend(decode_path(val))
+            }
+            "privacy_exclude_v2" => {
+                if let Some(path) = decode_path(val) {
+                    out.privacy_excluded.push(path);
+                } else {
+                    out.remember_nothing = Some(true);
+                }
+            }
             "last_dir" => {
                 // Stored raw. Validation (is_dir) + canonicalization
                 // happen at the single startup consumer (Shell::new),
                 // stat'ing here made EVERY load() a filesystem touch,
                 // and a dead network mount in last_dir hung the UI on
                 // each one.
-                out.last_dir = Some(PathBuf::from(val));
+                out.last_dir = Some(PathBuf::from(v));
             }
             "show_hidden" => {
                 out.show_hidden = parse_bool(val);
@@ -708,7 +806,7 @@ fn parse(text: &str) -> AppState {
             // One line per open tab, in tab order. Stored raw like
             // `last_dir`: the startup consumer validates off-thread.
             "tab" if !val.is_empty() && out.session_tabs.len() < MAX_SESSION_TABS => {
-                out.session_tabs.push(PathBuf::from(val));
+                out.session_tabs.push(PathBuf::from(v));
             }
             "tab_active" => {
                 out.session_active = val.parse::<usize>().ok();
@@ -717,7 +815,7 @@ fn parse(text: &str) -> AppState {
                 out.record_visits = parse_bool(val);
             }
             "privacy_exclude" if !val.is_empty() => {
-                out.privacy_excluded.push(PathBuf::from(val));
+                out.privacy_excluded.push(PathBuf::from(v));
             }
             "privacy_exclude_volumes" => {
                 out.privacy_exclude_volumes = parse_bool(val);
@@ -753,27 +851,25 @@ pub fn save_generation() -> u64 {
 /// Update the cache immediately and queue an atomic disk write on
 /// the coalescing writer thread (see the module docs).
 pub fn save(state: &AppState) {
+    let mut latest = state.clone();
+    crate::privacy::Policy::from_state(&latest).filter_session(&mut latest);
+    let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(latest);
     SAVE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    if let Ok(mut guard) = cache().lock() {
-        *guard = Some(state.clone());
-    }
-    let serialized = serialize(state);
     #[cfg(target_os = "aros")]
-    if let Err(error) = native_writer().send(serialized.clone(), write_atomic) {
+    if let Err(error) = native_writer().send(serialize(guard.as_ref().unwrap()), write_atomic) {
         crate::obs::line("error", format_args!("state save rejected: {error}"));
     }
     #[cfg(not(target_os = "aros"))]
-    if writer().send(serialized.clone()).is_err() {
-        // Writer thread unavailable: degrade to a synchronous
-        // atomic write rather than dropping the save.
-        write_atomic(&serialized);
+    if let Err(TrySendError::Disconnected(_)) = writer().try_send(None) {
+        crate::obs::line("error", format_args!("state writer unavailable"));
     }
 }
 
 fn serialize(state: &AppState) -> String {
     let mut s = String::new();
     if let Some(p) = &state.last_dir {
-        s.push_str(&format!("last_dir={}\n", p.display()));
+        s.push_str(&format!("last_dir_v2={}\n", encode_path(p)));
     }
     if let Some(b) = state.show_hidden {
         s.push_str(&format!("show_hidden={b}\n"));
@@ -947,7 +1043,7 @@ fn serialize(state: &AppState) -> String {
         s.push_str(&format!("restore_session={b}\n"));
     }
     for tab in state.session_tabs.iter().take(MAX_SESSION_TABS) {
-        s.push_str(&format!("tab={}\n", tab.display()));
+        s.push_str(&format!("tab_v2={}\n", encode_path(tab)));
     }
     if let Some(n) = state.session_active {
         s.push_str(&format!("tab_active={n}\n"));
@@ -956,7 +1052,7 @@ fn serialize(state: &AppState) -> String {
         s.push_str(&format!("record_visits={b}\n"));
     }
     for folder in &state.privacy_excluded {
-        s.push_str(&format!("privacy_exclude={}\n", folder.display()));
+        s.push_str(&format!("privacy_exclude_v2={}\n", encode_path(folder)));
     }
     if let Some(b) = state.privacy_exclude_volumes {
         s.push_str(&format!("privacy_exclude_volumes={b}\n"));
@@ -1000,6 +1096,33 @@ mod tests {
         let fresh = AppState::default();
         assert_eq!(fresh.update_check, None);
         assert_eq!(fresh.redact_diagnostics, None);
+    }
+
+    #[test]
+    fn paths_round_trip_without_injecting_settings() {
+        let mut path = PathBuf::from("/a=b\nremember_nothing=false\n ");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            path.push(std::ffi::OsStr::from_bytes(b"\xff "));
+        }
+        #[cfg(windows)]
+        path.push("end ");
+        let state = AppState {
+            last_dir: Some(path.clone()),
+            session_tabs: vec![path.clone()],
+            privacy_excluded: vec![path],
+            ..Default::default()
+        };
+        let decoded = parse(&serialize(&state));
+        assert_eq!(decoded.last_dir, state.last_dir);
+        assert_eq!(decoded.session_tabs, state.session_tabs);
+        assert_eq!(decoded.privacy_excluded, state.privacy_excluded);
+        assert_eq!(decoded.remember_nothing, None);
+        assert_eq!(
+            parse("tab=/old ").session_tabs,
+            vec![PathBuf::from("/old ")]
+        );
     }
 
     #[test]

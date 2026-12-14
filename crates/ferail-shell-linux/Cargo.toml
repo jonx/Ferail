@@ -13,7 +13,7 @@ ferail-core.workspace = true
 # compress_paths writes `.zip` archives. Pure-Rust, cross-platform, and the
 # logic is platform-neutral - so it (and its test) compile and run on any host,
 # mirroring ferail-shell-win32's identical use. Same major/features as win32.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 # Linux-only shell deps. Kept under cfg(target_os = "linux") so the crate still
 # compiles on macOS/Windows as a workspace member (the cfg(not(linux)) stub arms).

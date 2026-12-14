@@ -494,19 +494,21 @@ Rules:
   (same stance as the disk-usage walker). `clonefile` is atomic: a
   refusal (cross-volume, non-APFS) leaves no partial and falls back to
   the copy path. **[mac]** for clone + copyfile.
-- **Move** takes the `fs::rename` fast path per top-level item when
-  `same_volume(src, dest_dir)`: instant, no progress needed. Cross-
-  volume falls back to copy-then-delete per item; the delete only runs
-  if that item's copy fully succeeded.
+- **Move** renames on the same volume, with exclusive publication unless
+  replacement was requested. Across volumes a complete copy and a matching
+  source inventory are required before deletion. The removal pass checks
+  individual leaves and only removes empty directories.
 - **KeepBoth** resolves via the Finder convention already shipped for
   Duplicate: first candidate `"name 2"`, then `"name 3"`, …
   (paste-collision flavor: `"name copy"` stays Duplicate's flavor).
   The suffix helper moves into the engine so both platforms share it
   (the shell-mac copy stays as a thin re-export until its callers
   migrate): `pick_available_name(parent, stem, ext, scheme)`.
-- **Replace** removes the destination (file or tree) just before
-  copying that item, never earlier: a cancel before reaching the item
-  must leave it untouched.
+- **Replace** prepares a copy in a private sibling directory, including
+  read-back verification when enabled. The worker publishes the result
+  with a rename. Directory replacements keep a rollback copy until the
+  new tree is in place. If rollback also fails, the error names the
+  retained original.
 - The engine never touches the UI, the pasteboard, SQLite, or AppKit.
 
 ### GPUI worker - `spawn_transfer_op` (ferail-gpui)
@@ -608,18 +610,17 @@ a copy for a Copy and a move for a Cut. Enter pastes the newest.
   only once its copy-back fully landed. A reoccupied original fails just that
   pair ("exists again; not overwriting it") and keeps the moved copy; the
   rest of the batch continues, failures joined into one report.
-- Copy → `UndoOp::RemoveCreated(Vec<PathBuf>)`, registered **only when
-  nothing was replaced** (undoing a replace would delete the only
-  remaining version: unrecoverable, so we don't offer it; parity
-  with the trash-undo deferral).
+- Copy uses `UndoOp::RemoveCreated(Vec<Snapshot>)` when no item was
+  replaced and every output could be inventoried. Undo refuses changed
+  inventories and removes directories only when empty.
 
 ### Prime-directive compliance
 
 Planning, copying, deleting all run on the background executor. The
 collision dialog reads the already-computed plan. Progress re-entry is
-throttled. Render paths read the task registry as today. The
-pasteboard read happens in the action handler (semantic event), not
-render, same boundary as Quick Look.
+throttled. File clipboard requests run in order on a worker. On macOS
+a separate process calls AppKit on its own main thread. The image fallback
+still uses the GPUI clipboard when a regular paste returns no files.
 
 ## Iterations
 

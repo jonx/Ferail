@@ -11,6 +11,8 @@
 
 pub mod backend_native;
 pub mod loader;
+#[cfg(feature = "mpv")]
+mod mpv_worker;
 pub mod playback;
 pub mod stage;
 pub mod window;

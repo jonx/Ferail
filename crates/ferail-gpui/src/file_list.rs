@@ -492,6 +492,7 @@ fn avail_anchor_file(t: &MenuTargets) -> bool {
 /// always sees the user-visible subset, no per-cell skipping.
 pub struct FileListDelegate {
     pub entries: Vec<FileEntry>,
+    newest_mtime: Option<i64>,
     /// Live on-screen width of the Name and Path cells, keyed by column key,
     /// as measured by the cells themselves on the last frame. The table only
     /// reports a resized column's width when the drag ends, so without this
@@ -548,6 +549,8 @@ pub struct FileListDelegate {
     /// directly by captured row index, so this revision is what makes that O(1)
     /// apply safe across sorts, filters, and navigation.
     detail_revision: u64,
+    sort_running: bool,
+    sort_pending: bool,
     /// Ordinary listings enable detail warming only after enumeration reaches
     /// Done; Flat enables it immediately because its scan streams indefinitely.
     detail_ready: bool,
@@ -666,6 +669,7 @@ pub struct FileListDelegate {
     /// clones per pass). Invalidated by every selection write and
     /// every structural entries change.
     drag_snapshot: RefCell<Option<DragSnapshot>>,
+    archive_drag: RefCell<Option<ArchiveEntryDrag>>,
     /// Status-bar totals, computed lazily once per model/selection
     /// change instead of O(N) sums on every render pass (`Cell` so the
     /// read-only render path can fill them). Invalidated together with
@@ -795,10 +799,10 @@ pub struct InlineNameEditResources {
 pub struct ArchiveEntryDrag {
     pub archive: PathBuf,
     /// Stored entry paths; a directory brings its whole subtree on extract.
-    pub entries: Vec<String>,
+    pub entries: Rc<Vec<String>>,
     /// Parallel to `entries`, taken from the already-loaded TOC so starting a
     /// native drag never stats or opens anything on the GUI thread.
-    pub directories: Vec<bool>,
+    pub directories: Rc<Vec<bool>>,
     pub password: Option<String>,
 }
 
@@ -933,14 +937,72 @@ mod archive_promise_tests {
     }
 }
 
+/// GPUI stores the value passed to on_drag by value. Share a selection
+/// across all rendered cells and accept both that type and OS file drops.
+pub(crate) struct FilesMove {
+    pub event: gpui::MouseMoveEvent,
+    pub bounds: gpui::Bounds<gpui::Pixels>,
+    pub count: usize,
+}
+
+pub(crate) trait FileDragTarget: InteractiveElement + Sized {
+    fn on_files_drop(self, f: impl Fn(&ExternalPaths, &mut Window, &mut App) + 'static) -> Self {
+        let f = Rc::new(f);
+        let shared = f.clone();
+        self.on_drop(move |p: &ExternalPaths, w, cx| f(p, w, cx))
+            .on_drop(move |p: &Rc<ExternalPaths>, w, cx| shared(p, w, cx))
+    }
+
+    fn files_drag_over(
+        self,
+        f: impl Fn(
+            gpui::StyleRefinement,
+            &ExternalPaths,
+            &mut Window,
+            &mut App,
+        ) -> gpui::StyleRefinement
+        + 'static,
+    ) -> Self {
+        let f = Rc::new(f);
+        let shared = f.clone();
+        self.drag_over::<ExternalPaths>(move |s, p, w, cx| f(s, p, w, cx))
+            .drag_over::<Rc<ExternalPaths>>(move |s, p, w, cx| shared(s, p, w, cx))
+    }
+
+    fn on_files_move(self, f: impl Fn(&FilesMove, &mut Window, &mut App) + 'static) -> Self {
+        let f = Rc::new(f);
+        let shared = f.clone();
+        self.on_drag_move(move |e: &gpui::DragMoveEvent<ExternalPaths>, w, cx| {
+            f(
+                &FilesMove {
+                    event: e.event.clone(),
+                    bounds: e.bounds,
+                    count: e.drag(cx).paths().len(),
+                },
+                w,
+                cx,
+            )
+        })
+        .on_drag_move(move |e: &gpui::DragMoveEvent<Rc<ExternalPaths>>, w, cx| {
+            shared(
+                &FilesMove {
+                    event: e.event.clone(),
+                    bounds: e.bounds,
+                    count: e.drag(cx).paths().len(),
+                },
+                w,
+                cx,
+            )
+        })
+    }
+}
+impl<T: InteractiveElement> FileDragTarget for T {}
+
 /// See [`FileListDelegate::drag_snapshot`].
 #[derive(Clone, Default)]
 pub(crate) struct DragSnapshot {
-    /// Visible-order paths of the whole selection: the real OS drag
-    /// payload. Rows still clone this into their `ExternalPaths`
-    /// value (gpui's mac backend needs it by value), but the walk,
-    /// membership probes, and ghost assembly happen once.
-    pub(crate) paths: Rc<Vec<PathBuf>>,
+    /// One shared payload, both for list rows and grid cells.
+    pub(crate) paths: Rc<ExternalPaths>,
     /// Parallel to `paths`: whether each entry is a directory, from the
     /// already-listed `EntryKind`: so promoting the drag to a native
     /// session (`external_drag_payload`) never stats anything.
@@ -1328,6 +1390,7 @@ impl FileListDelegate {
             .map(|pos| (pos, columns.remove(pos)));
         Self {
             entries: Vec::new(),
+            newest_mtime: None,
             live_widths: LiveWidths::default(),
             archive_rows: Vec::new(),
             archive_view: None,
@@ -1356,6 +1419,8 @@ impl FileListDelegate {
             detail_pending: None,
             detail_cancel: None,
             detail_revision: 0,
+            sort_running: false,
+            sort_pending: false,
             detail_ready: false,
             detail_force: false,
             icons,
@@ -1378,6 +1443,7 @@ impl FileListDelegate {
             shell_focus,
             browsing_trash: false,
             drag_snapshot: RefCell::new(None),
+            archive_drag: RefCell::new(None),
             cached_total_size: std::cell::Cell::new(None),
             cached_selected_size: std::cell::Cell::new(None),
             slow_load: None,
@@ -1469,6 +1535,7 @@ impl FileListDelegate {
     /// selection write and structural entries change.
     pub fn invalidate_drag_snapshot(&mut self) {
         *self.drag_snapshot.get_mut() = None;
+        *self.archive_drag.get_mut() = None;
         self.cached_total_size.set(None);
         self.cached_selected_size.set(None);
     }
@@ -1477,6 +1544,7 @@ impl FileListDelegate {
     /// (potentially multi-million-row) total remains valid.
     pub fn invalidate_selection_snapshot(&mut self) {
         *self.drag_snapshot.get_mut() = None;
+        *self.archive_drag.get_mut() = None;
         self.cached_selected_size.set(None);
     }
 
@@ -1556,7 +1624,7 @@ impl FileListDelegate {
             .map(|p| ghost_name(p))
             .collect();
         DragSnapshot {
-            paths: Rc::new(paths),
+            paths: Rc::new(ExternalPaths(paths.into())),
             dirs: Rc::new(dirs),
             names,
             icons,
@@ -1575,7 +1643,7 @@ impl FileListDelegate {
         self.drag_snapshot
             .borrow()
             .as_ref()
-            .filter(|snapshot| !snapshot.paths.is_empty())
+            .filter(|snapshot| !snapshot.paths.paths().is_empty())
             .cloned()
     }
 
@@ -1632,6 +1700,145 @@ impl FileListDelegate {
         self.sort_model(SortColumn::Name, true);
     }
 
+    /// Only snapshot Arc keys on the foreground thread. Sort and compute
+    /// cycles on a worker, then move the live rows and their decorations
+    /// together. A replacement listing invalidates the indices.
+    pub fn request_sort(
+        &mut self,
+        sort: Option<(SortColumn, bool)>,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        self.set_current_sort(sort);
+        let (col, asc) = self.effective_sort();
+        if self.entries.len() < 4096 {
+            self.sort_pending = false;
+            self.sort_model(col, asc);
+            return;
+        }
+        if self.sort_running {
+            self.sort_pending = true;
+            return;
+        }
+        self.sort_running = true;
+        self.sort_pending = false;
+        let revision = self.detail_revision;
+        let count = self.entries.len();
+        let (col, asc) = resolve_ant_sort(col, asc, !self.heats.is_empty());
+        let keys: Vec<_> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let text = match col {
+                    SortColumn::Format if e.display_magic.trim().is_empty() => {
+                        Some(e.display_kind.clone())
+                    }
+                    SortColumn::Format => Some(e.display_magic.clone()),
+                    SortColumn::Path => self.flat_paths.as_ref().and_then(|flat| {
+                        let ix = flat.row_index(e.id)?;
+                        flat.directories
+                            .get(*flat.row_directories.get(ix)? as usize)
+                            .cloned()
+                    }),
+                    _ => None,
+                };
+                let numeric = match col {
+                    SortColumn::Size => i128::from(e.size),
+                    SortColumn::Modified => i128::from(e.mtime_unix),
+                    SortColumn::AntTrail => {
+                        (self
+                            .heats
+                            .get(i)
+                            .copied()
+                            .unwrap_or_default()
+                            .clamp(0.0, 1.0)
+                            * 1_000_000.0) as i128
+                    }
+                    _ => 0,
+                };
+                (
+                    e.id,
+                    e.display_name.clone(),
+                    !matches!(e.kind, EntryKind::Directory),
+                    numeric,
+                    text,
+                )
+            })
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let swaps = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut order: Vec<_> = (0..keys.len()).collect();
+                    order.sort_by_cached_key(|&i| {
+                        let (id, name, file, numeric, text) = &keys[i];
+                        let label = text
+                            .as_deref()
+                            .map(|s| {
+                                if col == SortColumn::Format {
+                                    s.trim()
+                                } else {
+                                    s
+                                }
+                            })
+                            .map(str::to_lowercase);
+                        let natural = ferail_core::natural::natural_key(name);
+                        let (primary, tie) = if col == SortColumn::Name {
+                            (natural, Vec::new())
+                        } else {
+                            (Vec::new(), natural)
+                        };
+                        let key = (*numeric, label, primary);
+                        let directed = if asc {
+                            Ok(key)
+                        } else {
+                            Err(std::cmp::Reverse(key))
+                        };
+                        (*file, directed, tie, id.as_raw())
+                    });
+                    permutation_swaps(&order)
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                let d = state.delegate_mut();
+                d.sort_running = false;
+                if d.sort_pending {
+                    d.request_sort(d.current_sort, cx);
+                    return;
+                }
+                if d.detail_revision != revision
+                    || d.entries.len() != count
+                    || d.current_sort != sort
+                {
+                    return;
+                }
+                d.detail_revision = d.detail_revision.wrapping_add(1);
+                d.invalidate_drag_snapshot();
+                for (i, j) in swaps {
+                    d.entries.swap(i, j);
+                    if !d.heats.is_empty() {
+                        d.heats.swap(i, j);
+                    }
+                    if !d.tags.is_empty() {
+                        d.tags.swap(i, j);
+                    }
+                    if !d.is_favorited.is_empty() {
+                        d.is_favorited.swap(i, j);
+                    }
+                    if !d.git_marks.is_empty() {
+                        d.git_marks.swap(i, j);
+                    }
+                    if !d.archive_rows.is_empty() {
+                        d.archive_rows.swap(i, j);
+                    }
+                }
+                state.refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn sort_model(&mut self, col: SortColumn, asc: bool) {
         if self.entries.len() <= 1 {
             return;
@@ -1679,6 +1886,14 @@ impl FileListDelegate {
             return;
         }
 
+        if self.heats.is_empty()
+            && self.tags.is_empty()
+            && self.is_favorited.is_empty()
+            && self.git_marks.is_empty()
+        {
+            sort_in_place(&mut self.entries, col, asc);
+            return;
+        }
         let mut row_state: HashMap<NodeId, (f32, Vec<ferail_core::commands::TagColor>, bool)> =
             self.entries
                 .iter()
@@ -1756,7 +1971,12 @@ impl FileListDelegate {
     // `Shell::load_path_for_tab` is the only listing path. Deleted so nobody
     // resurrects a Prime Directive violation.)
 
+    pub fn newest_mtime(&self) -> Option<i64> {
+        self.newest_mtime
+    }
+
     pub fn clear(&mut self) {
+        self.newest_mtime = None;
         if let Some(cancel) = self.detail_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -1824,6 +2044,7 @@ impl FileListDelegate {
         self.hidden_columns
             .retain(|column| column.key.as_ref() != "path");
         self.all_menu_caps = MenuCapCounts::from_entries(&entries);
+        self.newest_mtime = entries.iter().map(|e| e.mtime_unix).max();
         self.entries = entries;
         self.paths = paths;
         self.heats = heats;
@@ -1862,6 +2083,9 @@ impl FileListDelegate {
         self.paths.extend(paths);
         let n = entries.len();
         self.all_menu_caps.extend(&entries);
+        self.newest_mtime = self
+            .newest_mtime
+            .max(entries.iter().map(|e| e.mtime_unix).max());
         self.entries.extend(entries);
         self.heats.extend(heats);
         self.tags.extend((0..n).map(|_| Vec::new()));
@@ -1929,6 +2153,9 @@ impl FileListDelegate {
         flat.append(&entries, &paths);
         if self.flat_filter_text.trim().is_empty() {
             self.all_menu_caps.extend(&entries);
+            self.newest_mtime = self
+                .newest_mtime
+                .max(entries.iter().map(|e| e.mtime_unix).max());
             self.entries.extend(entries);
         } else {
             let expr = flat_filter_expr(&self.flat_filter_text);
@@ -1937,6 +2164,9 @@ impl FileListDelegate {
                 .into_iter()
                 .partition(|entry| flat_entry_matches(flat, entry, &expr));
             self.all_menu_caps.extend(&visible);
+            self.newest_mtime = self
+                .newest_mtime
+                .max(visible.iter().map(|e| e.mtime_unix).max());
             self.entries.extend(visible);
             self.flat_filtered_entries.extend(filtered);
             self.filtered_out = self.flat_filtered_entries.len();
@@ -2122,6 +2352,7 @@ impl FileListDelegate {
                 .into_iter()
                 .partition(|entry| flat_entry_matches(flat, entry, &expr));
         }
+        self.newest_mtime = self.entries.iter().map(|e| e.mtime_unix).max();
         self.filtered_out = self.flat_filtered_entries.len();
         self.all_menu_caps = MenuCapCounts::from_entries(&self.entries);
     }
@@ -2157,6 +2388,7 @@ impl FileListDelegate {
         self.hidden_out = 0;
         let n = entries.len();
         self.all_menu_caps = MenuCapCounts::from_entries(&entries);
+        self.newest_mtime = entries.iter().map(|e| e.mtime_unix).max();
         self.entries = entries;
         self.archive_rows = rows;
         self.archive_view = Some(view);
@@ -2181,6 +2413,9 @@ impl FileListDelegate {
         row_is_selected: bool,
         cx: &gpui::App,
     ) -> Option<ArchiveEntryDrag> {
+        if row_is_selected && let Some(drag) = self.archive_drag.borrow().as_ref() {
+            return Some(drag.clone());
+        }
         let view = self.archive_view.as_ref()?;
         let (archive, password) = view.upgrade().map(|v| {
             let v = v.read(cx);
@@ -2197,12 +2432,20 @@ impl FileListDelegate {
             let row = self.archive_rows.get(row_ix)?;
             vec![(row.path.clone(), row.is_dir)]
         };
-        (!selected.is_empty()).then(|| ArchiveEntryDrag {
+        if selected.is_empty() {
+            return None;
+        }
+        let (entries, directories) = selected.into_iter().unzip();
+        let drag = ArchiveEntryDrag {
             archive,
-            entries: selected.iter().map(|(path, _)| path.clone()).collect(),
-            directories: selected.iter().map(|(_, is_dir)| *is_dir).collect(),
+            entries: Rc::new(entries),
+            directories: Rc::new(directories),
             password,
-        })
+        };
+        if row_is_selected {
+            *self.archive_drag.borrow_mut() = Some(drag.clone());
+        }
+        Some(drag)
     }
 
     /// Apply a plain / Cmd / Shift click to this delegate's own selection.
@@ -2243,6 +2486,7 @@ impl FileListDelegate {
             self.selected_set.insert(id);
         }
         self.lead = Some(id);
+        self.invalidate_selection_snapshot();
     }
 
     /// The full tree row behind a row index, when in archive mode.
@@ -2660,7 +2904,7 @@ impl TableDelegate for FileListDelegate {
         if archive_add_target != ArchiveDropTarget::No {
             let accepts = archive_add_target == ArchiveDropTarget::Accepts;
             row = row
-                .drag_over::<ExternalPaths>(move |style, _, _, cx| {
+                .files_drag_over(move |style, _, _, cx| {
                     if accepts {
                         style
                             .cursor_copy()
@@ -2675,7 +2919,7 @@ impl TableDelegate for FileListDelegate {
                             .bg(cx.theme().danger.opacity(0.08))
                     }
                 })
-                .on_drop(
+                .on_files_drop(
                     cx.listener(move |_state, paths: &ExternalPaths, _window, cx| {
                         // Consume either way: a refused archive must not fall
                         // through to the pane background and land the files in
@@ -2715,7 +2959,7 @@ impl TableDelegate for FileListDelegate {
                             cx.emit(TableEvent::ArchiveAddFromArchive {
                                 row_ix,
                                 archive: drag.archive.clone(),
-                                entries: drag.entries.clone(),
+                                entries: drag.entries.to_vec(),
                                 password: drag.password.clone(),
                             });
                         }
@@ -2742,7 +2986,7 @@ impl TableDelegate for FileListDelegate {
                             cx.emit(TableEvent::ArchiveAddFromArchive {
                                 row_ix,
                                 archive: drag.archive,
-                                entries: drag.entries,
+                                entries: drag.entries.to_vec(),
                                 password: drag.password,
                             });
                         }
@@ -2751,7 +2995,7 @@ impl TableDelegate for FileListDelegate {
         }
         if kind_is_dir {
             row = row
-                .drag_over::<ExternalPaths>(move |style, _, _, cx| {
+                .files_drag_over(move |style, _, _, cx| {
                     if archive_drop_allowed {
                         style
                             .cursor_copy()
@@ -2768,8 +3012,8 @@ impl TableDelegate for FileListDelegate {
                 })
                 // Spring-load: while a drag hovers this folder row, tell
                 // the shell (which times the dwell and drills in).
-                .on_drag_move(cx.listener(
-                    move |_state, e: &gpui::DragMoveEvent<ExternalPaths>, _window, cx| {
+                .on_files_move(cx.listener(
+                    move |_state, e: &crate::file_list::FilesMove, _window, cx| {
                         if e.bounds.contains(&e.event.position) {
                             let cursor = if archive_drop_allowed {
                                 gpui::CursorStyle::DragCopy
@@ -2783,7 +3027,7 @@ impl TableDelegate for FileListDelegate {
                         }
                     },
                 ))
-                .on_drop(
+                .on_files_drop(
                     cx.listener(move |_state, paths: &ExternalPaths, _window, cx| {
                         cx.stop_propagation();
                         cx.emit(TableEvent::ExternalDrop {
@@ -2829,7 +3073,7 @@ impl TableDelegate for FileListDelegate {
                             cx.emit(TableEvent::ArchiveDrop {
                                 row_ix,
                                 archive: drag.archive.clone(),
-                                entries: drag.entries.clone(),
+                                entries: drag.entries.to_vec(),
                                 password: drag.password.clone(),
                             });
                         }
@@ -2860,7 +3104,7 @@ impl TableDelegate for FileListDelegate {
                             cx.emit(TableEvent::ArchiveDrop {
                                 row_ix,
                                 archive: drag.archive,
-                                entries: drag.entries,
+                                entries: drag.entries.to_vec(),
                                 password: drag.password,
                             });
                         }
@@ -3052,7 +3296,7 @@ impl TableDelegate for FileListDelegate {
                 // row. The old per-row walk over ALL entries made a
                 // big selection quadratic per render pass.
                 if let Some(snapshot) = self.drag_snapshot(cx) {
-                    let count = snapshot.paths.len();
+                    let count = snapshot.paths.paths().len();
                     let names = snapshot.names.clone();
                     let ghost_icons = snapshot.icons.clone();
                     let dirs = snapshot.dirs.clone();
@@ -3060,20 +3304,17 @@ impl TableDelegate for FileListDelegate {
                     let native_owned_for_badge = native_owned.clone();
                     let native_owned_for_payload = native_owned.clone();
                     return row
-                        .on_drag(
-                            ExternalPaths(snapshot.paths.as_ref().clone().into()),
-                            move |_paths, offset, _window, cx| {
-                                native_owned_for_badge.store(false, Ordering::Release);
-                                cx.new(|_| DragBadge {
-                                    names: names.clone(),
-                                    icons: ghost_icons.clone(),
-                                    count,
-                                    offset,
-                                    native_owned: native_owned_for_badge.clone(),
-                                })
-                            },
-                        )
-                        .external_drag_payload::<ExternalPaths>(move |paths, _window, _cx| {
+                        .on_drag(snapshot.paths, move |_paths, offset, _window, cx| {
+                            native_owned_for_badge.store(false, Ordering::Release);
+                            cx.new(|_| DragBadge {
+                                names: names.clone(),
+                                icons: ghost_icons.clone(),
+                                count,
+                                offset,
+                                native_owned: native_owned_for_badge.clone(),
+                            })
+                        })
+                        .external_drag_payload::<Rc<ExternalPaths>>(move |paths, _window, _cx| {
                             native_owned_for_payload.store(true, Ordering::Release);
                             Some(gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new(
                                 paths.paths().iter().cloned().zip(dirs.iter().copied()),
@@ -4334,7 +4575,7 @@ impl TableDelegate for FileListDelegate {
         col_ix: usize,
         sort: ColumnSort,
         _window: &mut Window,
-        _cx: &mut Context<TableState<Self>>,
+        cx: &mut Context<TableState<Self>>,
     ) {
         let Some(col) = self.columns.get(col_ix) else {
             return;
@@ -4347,13 +4588,13 @@ impl TableDelegate for FileListDelegate {
                 // "Reset to natural order": sort by name ascending
                 // (Finder convention) as a deterministic fallback,
                 // since we don't retain the load-time order.
-                self.reset_sort();
+                self.request_sort(None, cx);
             }
             ColumnSort::Ascending => {
-                self.apply_sort(sort_col, true);
+                self.request_sort(Some((sort_col, true)), cx);
             }
             ColumnSort::Descending => {
-                self.apply_sort(sort_col, false);
+                self.request_sort(Some((sort_col, false)), cx);
             }
         }
     }
@@ -4939,6 +5180,33 @@ pub fn sort_in_place(entries: &mut [ferail_core::FileEntry], col: SortColumn, as
     }
 }
 
+/// Convert new-index -> old-index into a linear sequence of in-place swaps.
+fn permutation_swaps(order: &[usize]) -> Vec<(usize, usize)> {
+    let mut dest = vec![0; order.len()];
+    for (to, &from) in order.iter().enumerate() {
+        dest[from] = to;
+    }
+    let mut swaps = Vec::new();
+    for i in 0..dest.len() {
+        while dest[i] != i {
+            let j = dest[i];
+            swaps.push((i, j));
+            dest.swap(i, j);
+        }
+    }
+    swaps
+}
+
+#[test]
+fn sort_permutation_preserves_parallel_rows() {
+    let order = [2, 0, 1, 4, 3, 5];
+    let mut rows = [0, 1, 2, 3, 4, 5];
+    for (a, b) in permutation_swaps(&order) {
+        rows.swap(a, b);
+    }
+    assert_eq!(rows, order);
+}
+
 /// Resolve an Ant Trail pick against the rows actually in hand.
 ///
 /// Ant Trail ranks by per-row heat, which a surface may simply not have:
@@ -5015,7 +5283,9 @@ pub fn apply_sort_column<C: gpui::AppContext>(
     cx: &mut C,
 ) {
     table.update(cx, |state, cx| {
-        state.delegate_mut().apply_sort(col, ascending);
+        state
+            .delegate_mut()
+            .request_sort(Some((col, ascending)), cx);
         state.refresh(cx);
     });
 }

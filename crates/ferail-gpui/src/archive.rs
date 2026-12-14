@@ -23,6 +23,7 @@
 //! All I/O (format probe, table-of-contents read) happens on the background
 //! executor; render only reads cached state (Prime Directive).
 
+use crate::file_list::FileDragTarget as _;
 use crate::overlay::OverlayWindowExt as _;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -2106,7 +2107,7 @@ impl Render for ArchiveView {
                     this.update_host_width(f32::from(bounds.size.width), cx);
                 });
             })
-            .drag_over::<ExternalPaths>(move |style, _, _, cx| {
+            .files_drag_over(move |style, _, _, cx| {
                 if drop_allowed {
                     style
                         .cursor_copy()
@@ -2121,13 +2122,13 @@ impl Render for ArchiveView {
                         .bg(cx.theme().danger.opacity(0.06))
                 }
             })
-            .on_drag_move(cx.listener(
-                |this, event: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
+            .on_files_move(
+                cx.listener(|this, event: &crate::file_list::FilesMove, window, cx| {
                     if !event.bounds.contains(&event.event.position) {
                         return;
                     }
                     let allowed = this.can_stage_edits();
-                    let count = event.drag(cx).paths().len();
+                    let count = event.count;
                     if this.drop_feedback_count != Some(count)
                         || this.drop_feedback_allowed != allowed
                     {
@@ -2151,9 +2152,9 @@ impl Render for ArchiveView {
                     if cx.active_drag_cursor_style() != Some(cursor) {
                         cx.set_active_drag_cursor_style(cursor, window);
                     }
-                },
-            ))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                }),
+            )
+            .on_files_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.add_dropped(paths.paths().to_vec(), window, cx);
             }))
             // An archive entry dropped back on its own workbench is a

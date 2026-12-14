@@ -15,7 +15,7 @@ use super::{
 };
 use crate::file_ops::TransferProgress;
 
-fn unix_mode(entry: &sevenz_rust::SevenZArchiveEntry) -> Option<u32> {
+fn unix_mode(entry: &sevenz_rust::ArchiveEntry) -> Option<u32> {
     if !entry.has_windows_attributes {
         return None;
     }
@@ -23,7 +23,7 @@ fn unix_mode(entry: &sevenz_rust::SevenZArchiveEntry) -> Option<u32> {
     (mode != 0).then_some(mode)
 }
 
-fn is_link(entry: &sevenz_rust::SevenZArchiveEntry) -> bool {
+fn is_link(entry: &sevenz_rust::ArchiveEntry) -> bool {
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     unix_mode(entry).is_some_and(|mode| mode & 0o170000 == 0o120000)
         || (entry.has_windows_attributes
@@ -39,7 +39,7 @@ fn password_of(password: Option<&str>) -> sevenz_rust::Password {
 
 pub(super) fn read_toc(archive: &Path, password: Option<&str>) -> Result<Toc, ArchiveError> {
     let reader =
-        sevenz_rust::SevenZReader::open(archive, password_of(password)).map_err(map_sz_err)?;
+        sevenz_rust::ArchiveReader::open(archive, password_of(password)).map_err(map_sz_err)?;
     let mut entries = Vec::new();
     for f in &reader.archive().files {
         entries.push(ArchiveEntry {
@@ -93,8 +93,8 @@ pub(super) fn extract(
     // 7z stores sizes in the header, but summing them here would mean a second
     // metadata pass; leave the bar indeterminate and count as we stream.
     progress.begin_transfer(0, 0);
-    let mut reader =
-        sevenz_rust::SevenZReader::open(archive, password_of(opts.password)).map_err(map_sz_err)?;
+    let mut reader = sevenz_rust::ArchiveReader::open(archive, password_of(opts.password))
+        .map_err(map_sz_err)?;
 
     let mut outcome = ExtractOutcome::default();
     // The backend closure can only surface its own error type, so our
@@ -173,10 +173,10 @@ pub(super) fn create(
 ) -> Result<(), ArchiveError> {
     // Create-time password / level are not wired yet (the capability matrix
     // notes this); v1 uses the writer's default LZMA2 chain.
-    let mut writer = sevenz_rust::SevenZWriter::create(output).map_err(map_sz_err)?;
+    let mut writer = sevenz_rust::ArchiveWriter::create(output).map_err(map_sz_err)?;
     for item in items {
         super::check_cancel(cancel)?;
-        let entry = sevenz_rust::SevenZArchiveEntry::from_path(&item.abs, item.rel.clone());
+        let entry = sevenz_rust::ArchiveEntry::from_path(&item.abs, item.rel.clone());
         if item.is_dir {
             writer
                 .push_archive_entry(entry, None::<std::fs::File>)

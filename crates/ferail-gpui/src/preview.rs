@@ -50,6 +50,8 @@ pub struct PreviewCache {
     /// plenty for the bounded cap).
     order: Vec<PathBuf>,
     requests: LatestRequestQueue<PathBuf>,
+    owner: Option<gpui::WeakEntity<Shell>>,
+    warming: bool,
     /// Cancellation token owned by the currently active selection request.
     /// A queued newer selection flips it; on Windows the broker wait observes
     /// the flag and kills the disposable helper immediately.
@@ -68,6 +70,8 @@ impl PreviewCache {
             by_path: HashMap::new(),
             order: Vec::new(),
             requests: LatestRequestQueue::default(),
+            owner: None,
+            warming: false,
             active_cancel: None,
         }
     }
@@ -142,21 +146,20 @@ pub fn request(shell: &mut Shell, path: PathBuf, cx: &mut gpui::Context<Shell>) 
     // decides text-vs-binary, so the render shows inline text for
     // source files and the thumbnail for everything else.
     crate::text_preview::request(shell, path.clone(), cx);
+    request_image(shell, path, cx);
+}
 
-    if shell.process.preview_cache.borrow().get(&path).is_some() {
-        return;
-    }
-    let enqueue = shell
-        .process
-        .preview_cache
-        .borrow_mut()
-        .enqueue_request(path.clone());
-    crate::obs::breadcrumb(format_args!(
-        "preview enqueue outcome={enqueue:?} ext={}",
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or("<none>")
-    ));
+fn request_image(shell: &mut Shell, path: PathBuf, cx: &mut gpui::Context<Shell>) {
+    let enqueue = {
+        let mut cache = shell.process.preview_cache.borrow_mut();
+        if let Some(state) = cache.get(&path) {
+            if !matches!(state, PreviewState::Pending) || !cache.requests.is_active(&path) {
+                return;
+            }
+        }
+        cache.owner = Some(cx.weak_entity());
+        cache.enqueue_request(path.clone())
+    };
     if !matches!(enqueue, Enqueue::Start) {
         return;
     }
@@ -232,13 +235,14 @@ pub fn warm<T: 'static>(
     path: PathBuf,
     cx: &mut gpui::Context<T>,
 ) {
-    if process.preview_cache.borrow().get(&path).is_some() {
-        return;
+    {
+        let mut cache = process.preview_cache.borrow_mut();
+        if cache.warming || cache.get(&path).is_some() {
+            return;
+        }
+        cache.warming = true;
+        cache.insert(path.clone(), PreviewState::Pending);
     }
-    process
-        .preview_cache
-        .borrow_mut()
-        .insert(path.clone(), PreviewState::Pending);
 
     let weak = cx.weak_entity();
     let process = process.clone();
@@ -253,7 +257,9 @@ pub fn warm<T: 'static>(
             Some((rgba, w, h)) => PreviewState::Loaded(Arc::new(build_render_image(rgba, w, h))),
             None => PreviewState::Failed,
         };
+        process.preview_cache.borrow_mut().warming = false;
         process.preview_cache.borrow_mut().insert(path, state);
+        cx.update(|cx| cx.refresh_windows());
         if let Some(this) = weak.upgrade() {
             this.update(cx, |_, cx| cx.notify());
         }
@@ -295,14 +301,20 @@ async fn apply_result(
         next.is_some()
     ));
     process.tasks.borrow_mut().end(task_id);
-    let Some(shell) = weak.upgrade() else { return };
+    if let Some(shell) = weak.upgrade() {
+        shell.update(cx, |_, cx| cx.notify());
+    }
+    let owner = process.preview_cache.borrow_mut().owner.take();
+    let Some(shell) = owner.and_then(|owner| owner.upgrade()) else {
+        return;
+    };
     shell.update(cx, |shell, cx| {
         cx.notify();
         if let Some(next) = next {
             // Re-enter through `request`: a viewer warm may have filled this
             // path while it was queued, in which case the cache check avoids
             // redundant provider work.
-            request(shell, next, cx);
+            request_image(shell, next, cx);
         }
     });
 }

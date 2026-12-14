@@ -22,6 +22,7 @@ impl Shell {
         let manifest = path.clone();
         let tasks = self.process.tasks.clone();
         let view = cx.new(|cx| crate::verify_view::VerifyView::new(path, tasks, cx));
+        self.active_tab_mut().clear_duplicate_results();
         self.active_tab_mut().tool_result = Some(ToolResultSurface::verify(manifest, view));
         cx.notify();
     }
@@ -100,6 +101,7 @@ impl Shell {
         let root = surface_root.clone();
         let view =
             cx.new(|cx| crate::verify_view::VerifyView::integrity(root, roots, db, tasks, cx));
+        self.active_tab_mut().clear_duplicate_results();
         self.active_tab_mut().tool_result = Some(ToolResultSurface::verify(surface_root, view));
         cx.notify();
     }

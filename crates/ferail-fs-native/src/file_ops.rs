@@ -403,7 +403,7 @@ pub struct OpPlan {
 /// shortcut) or batch by ignoring the path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollisionPolicy {
-    /// Remove the existing destination just before copying that item.
+    /// Publish the new item only after it has landed successfully.
     Replace,
     /// Pick a fresh name (`"name 2"`, `"name 3"`, …).
     KeepBoth,
@@ -417,6 +417,8 @@ pub enum CollisionPolicy {
 #[derive(Default)]
 pub struct OpOutcome {
     pub created: Vec<(PathBuf, PathBuf)>,
+    /// Complete only for successful copies without replacements.
+    pub snapshots: Vec<crate::guarded::Snapshot>,
     pub skipped: u64,
     pub replaced: u64,
     pub cancelled: bool,
@@ -507,7 +509,10 @@ pub fn pick_available_name(dest_dir: &Path, name: &OsStr, scheme: NameScheme) ->
             None => candidate_stem,
         };
         let candidate = crate::paths::join_display_leaf(dest_dir, &candidate_name).ok()?;
-        if !candidate.exists() {
+        if candidate
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
             return Some(candidate);
         }
     }
@@ -641,9 +646,11 @@ pub fn plan_transfer(
     prog: &TransferProgress,
     cancel: &AtomicBool,
 ) -> Result<OpPlan, String> {
+    ferail_core::path_guard::assert_off_ui_thread("plan_transfer");
     if !dest_dir.is_dir() {
         return Err(format!("{} is not a folder", dest_dir.display()));
     }
+    let mut resolved_dest = None;
     let mut total_bytes = 0u64;
     let mut total_items = 0u64;
     let mut conflicts = Vec::new();
@@ -651,7 +658,18 @@ pub fn plan_transfer(
     let mut source_items = Vec::with_capacity(sources.len());
     for src in sources {
         let meta = fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
-        if dest_dir.starts_with(src) {
+        let recursive = if meta.is_dir() {
+            if resolved_dest.is_none() {
+                resolved_dest = Some(fs::canonicalize(dest_dir).map_err(|e| e.to_string())?);
+            }
+            let resolved_src = fs::canonicalize(src).map_err(|e| e.to_string())?;
+            resolved_dest
+                .as_ref()
+                .is_some_and(|p| p.starts_with(resolved_src))
+        } else {
+            false
+        };
+        if recursive || dest_dir.starts_with(src) {
             return Err(format!(
                 "can't copy \u{201c}{}\u{201d} into itself",
                 src.file_name().unwrap_or_default().to_string_lossy()
@@ -660,7 +678,7 @@ pub fn plan_transfer(
         let Some(name) = src.file_name() else {
             return Err(format!("{}: no file name", src.display()));
         };
-        if dest_dir.join(name).exists() {
+        if dest_dir.join(name).symlink_metadata().is_ok() {
             conflicts.push(dest_dir.join(name));
         }
         let mut sb = 0u64;
@@ -720,10 +738,8 @@ enum Resolution {
     Proceed { dst: PathBuf, replaced: bool },
 }
 
-/// Resolve where a top-level item lands under `policy`. Replace deletes the
-/// existing destination here: immediately before its copy starts, never
-/// earlier. No longer mutates the outcome (the caller owns the counters now,
-/// so a per-item failure can be recorded without double-counting).
+/// Resolve without touching the old destination. Replacement commits only
+/// after the complete item has been copied and verified.
 fn resolve_dest(
     src: &Path,
     dest_dir: &Path,
@@ -745,20 +761,10 @@ fn resolve_dest(
     }
     match policy {
         CollisionPolicy::Skip => Ok(Resolution::Skip),
-        CollisionPolicy::Replace => {
-            let meta =
-                fs::symlink_metadata(&plain).map_err(|e| FileOpError::from_io(&e, &plain))?;
-            let removed = if meta.is_dir() && !meta.is_symlink() {
-                fs::remove_dir_all(&plain)
-            } else {
-                fs::remove_file(&plain)
-            };
-            removed.map_err(|e| FileOpError::from_io(&e, &plain))?;
-            Ok(Resolution::Proceed {
-                dst: plain,
-                replaced: true,
-            })
-        }
+        CollisionPolicy::Replace => Ok(Resolution::Proceed {
+            dst: plain,
+            replaced: true,
+        }),
         CollisionPolicy::KeepBoth => {
             match pick_available_name(dest_dir, name, NameScheme::Numbered) {
                 Some(dst) => Ok(Resolution::Proceed {
@@ -811,7 +817,7 @@ fn copy_file_chunked(
     cancel: &AtomicBool,
 ) -> Result<bool, FileOpError> {
     let mut reader = fs::File::open(src).map_err(|e| FileOpError::from_io(&e, src))?;
-    let mut writer = fs::File::create(dst).map_err(|e| FileOpError::from_io(&e, dst))?;
+    let mut writer = fs::File::create_new(dst).map_err(|e| FileOpError::from_io(&e, dst))?;
     let mut buf = vec![0u8; COPY_CHUNK];
     loop {
         let n = reader
@@ -949,7 +955,7 @@ fn copy_file_hashed(
     cancel: &AtomicBool,
 ) -> Result<Option<(blake3::Hash, u64)>, FileOpError> {
     let mut reader = fs::File::open(src).map_err(|e| FileOpError::from_io(&e, src))?;
-    let mut writer = fs::File::create(dst).map_err(|e| FileOpError::from_io(&e, dst))?;
+    let mut writer = fs::File::create_new(dst).map_err(|e| FileOpError::from_io(&e, dst))?;
     let result = (|| -> Result<Option<(blake3::Hash, u64)>, FileOpError> {
         let mut hasher = blake3::Hasher::new();
         let mut buf = vec![0u8; VERIFY_CHUNK];
@@ -1105,7 +1111,7 @@ fn copy_item(
         return Ok(ok);
     }
     // Directory: depth-first with explicit stack of (src, dst) pairs.
-    fs::create_dir_all(dst).map_err(|e| FileOpError::from_io(&e, dst))?;
+    fs::create_dir(dst).map_err(|e| FileOpError::from_io(&e, dst))?;
     prog.add_items(1);
     let mut stack: Vec<(PathBuf, PathBuf)> = vec![(src.to_path_buf(), dst.to_path_buf())];
     while let Some((sdir, ddir)) = stack.pop() {
@@ -1113,18 +1119,21 @@ fn copy_item(
             return Ok(false);
         }
         let rd = fs::read_dir(&sdir).map_err(|e| FileOpError::from_io(&e, &sdir))?;
-        for dirent in rd.flatten() {
-            let sp = dirent.path();
-            let Some(name) = sp.file_name() else { continue };
+        for dirent in rd {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(false);
+            }
+            let sp = dirent.map_err(|e| FileOpError::from_io(&e, &sdir))?.path();
+            let name = sp.file_name().ok_or_else(|| {
+                FileOpError::from_io(&std::io::ErrorKind::InvalidInput.into(), &sp)
+            })?;
             let dp = ddir.join(name);
-            let Ok(m) = fs::symlink_metadata(&sp) else {
-                continue;
-            };
+            let m = fs::symlink_metadata(&sp).map_err(|e| FileOpError::from_io(&e, &sp))?;
             if m.is_symlink() {
                 recreate_symlink(&sp, &dp)?;
                 prog.add_items(1);
             } else if m.is_dir() {
-                fs::create_dir_all(&dp).map_err(|e| FileOpError::from_io(&e, &dp))?;
+                fs::create_dir(&dp).map_err(|e| FileOpError::from_io(&e, &dp))?;
                 prog.add_items(1);
                 stack.push((sp, dp));
             } else {
@@ -1205,6 +1214,148 @@ fn try_clone(src: &Path, dst: &Path, dest_dir: &Path) -> bool {
     }
 }
 
+/// An exclusively created sibling directory. Never use a pre-existing path
+/// for staging or remove a backup after a failed rollback.
+pub(crate) struct Stage(pub(crate) PathBuf, bool);
+impl Stage {
+    pub(crate) fn new(dst: &Path) -> std::io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let parent = dst.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        for _ in 0..128 {
+            let dir = parent.join(format!(
+                ".ferail-stage-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match builder.create(&dir) {
+                Ok(()) => return Ok(Self(dir, true)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(std::io::ErrorKind::AlreadyExists.into())
+    }
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if self.1 {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+fn publish(src: &Path, dst: &Path, replace: bool) -> std::io::Result<()> {
+    use crate::rename::rename_no_replace;
+    if !replace {
+        return rename_no_replace(src, dst);
+    }
+    let from = fs::symlink_metadata(src)?;
+    let to = fs::symlink_metadata(dst)?;
+    if src == dst || src.starts_with(dst) || dst.starts_with(src) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if from.dev() == to.dev() && from.ino() == to.ino() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+    }
+    if !from.is_dir() && !to.is_dir() && !cfg!(target_os = "aros") {
+        return fs::rename(src, dst);
+    }
+    // A non-empty directory cannot be replaced with plain rename. Keep
+    // the old tree in its own protected directory until publication wins.
+    let mut backup = Stage::new(dst)?;
+    let old = backup.0.join("original");
+    rename_no_replace(dst, &old)?;
+    if let Err(e) = rename_no_replace(src, dst) {
+        if let Err(restore) = rename_no_replace(&old, dst) {
+            backup.1 = false;
+            return Err(std::io::Error::other(format!(
+                "{e}. Restore failed ({restore}). Original: {}",
+                old.display()
+            )));
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transfer_item(
+    src: &Path,
+    dst: &Path,
+    replaced: bool,
+    moving: bool,
+    prog: &TransferProgress,
+    cancel: &AtomicBool,
+    ctx: &mut LeafCtx<'_, '_>,
+    mut credit_clone: impl FnMut(),
+) -> Result<bool, FileOpError> {
+    let source_err = |e| FileOpError::from_io(&e, src);
+    let dest_err = |e| FileOpError::from_io(&e, dst);
+    if replaced && src.starts_with(dst) {
+        return Err(source_err(std::io::ErrorKind::InvalidInput.into()));
+    }
+    let old = replaced
+        .then(|| crate::guarded::Stamp::read(dst))
+        .transpose()
+        .map_err(dest_err)?;
+    let source = moving
+        .then(|| crate::guarded::Snapshot::capture(src, cancel))
+        .transpose()
+        .map_err(source_err)?;
+    let stage = replaced
+        .then(|| Stage::new(dst))
+        .transpose()
+        .map_err(dest_err)?;
+    let tmp = stage.as_ref().map(|s| s.0.join("new"));
+    let target = tmp.as_deref().unwrap_or(dst);
+    if !moving && try_clone(src, target, target.parent().unwrap_or(target)) {
+        credit_clone();
+    } else {
+        // Never seed a cache with a temporary path that may not be published.
+        let mut opts = *ctx.opts;
+        if replaced {
+            opts.hash_cache = None;
+        }
+        let mut leaf = LeafCtx {
+            opts: &opts,
+            seed_source: ctx.seed_source,
+            verified: 0,
+        };
+        let result = copy_item(src, target, prog, cancel, &mut leaf);
+        ctx.verified += leaf.verified;
+        if !result? {
+            return Ok(false);
+        }
+    }
+    if let Some(snapshot) = &source {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        snapshot.check(cancel).map_err(source_err)?;
+    }
+    if let Some(old) = old {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        old.check(dst).map_err(dest_err)?;
+        publish(target, dst, true).map_err(dest_err)?;
+    }
+    if let Some(snapshot) = source {
+        snapshot.remove_unchanged().map_err(source_err)?;
+    }
+    Ok(true)
+}
+
 /// Copy every planned item into the destination. `policy_for` returns
 /// the collision policy for each top-level source, consulted only when
 /// that item's destination already exists. Progress is reported through
@@ -1228,6 +1379,7 @@ pub fn run_copy_with(
     prog: &TransferProgress,
     cancel: &AtomicBool,
 ) -> Result<OpOutcome, String> {
+    ferail_core::path_guard::assert_off_ui_thread("run_copy_with");
     let weight = if opts.verify {
         prog.add_bytes_total(plan.total_bytes);
         2
@@ -1246,7 +1398,7 @@ pub fn run_copy_with(
             outcome.verified = ctx.verified;
             return Ok(outcome);
         }
-        // A per-item resolution failure (bad name, failed Replace-delete, no
+        // A per-item resolution failure (bad name, unavailable target, no
         // free name) is recorded and skipped: it no longer aborts the batch.
         let (dst, replaced) = match resolve_dest(src, &plan.dest_dir, policy_for(src)) {
             Ok(Resolution::Skip) => {
@@ -1259,23 +1411,24 @@ pub fn run_copy_with(
                 continue;
             }
         };
-        if replaced {
-            outcome.replaced += 1;
-        }
         prog.note_current(src);
-        // Tier 1: same-volume clone: instant, whole tree, zero bytes.
-        let item = if try_clone(src, &dst, &plan.dest_dir) {
+        let item = transfer_item(src, &dst, replaced, false, prog, cancel, &mut ctx, || {
             prog.add_bytes(plan.source_bytes.get(i).copied().unwrap_or(0) * weight);
             prog.add_items(plan.source_items.get(i).copied().unwrap_or(0));
             if opts.verify {
                 outcome.cloned += 1;
             }
-            Ok(true)
-        } else {
-            copy_item(src, &dst, prog, cancel, &mut ctx)
-        };
+        });
         match item {
-            Ok(true) => outcome.created.push((src.clone(), dst)),
+            Ok(true) => {
+                outcome.replaced += u64::from(replaced);
+                if outcome.replaced == 0 && outcome.created.len() == outcome.snapshots.len() {
+                    if let Ok(snap) = crate::guarded::Snapshot::capture(&dst, cancel) {
+                        outcome.snapshots.push(snap);
+                    }
+                }
+                outcome.created.push((src.clone(), dst));
+            }
             // Cancellation mid-item stops the whole batch (partial reported).
             Ok(false) => {
                 outcome.cancelled = true;
@@ -1313,6 +1466,7 @@ pub fn run_move_with(
     prog: &TransferProgress,
     cancel: &AtomicBool,
 ) -> Result<OpOutcome, String> {
+    ferail_core::path_guard::assert_off_ui_thread("run_move_with");
     let weight = if opts.verify {
         prog.add_bytes_total(plan.total_bytes);
         2
@@ -1342,45 +1496,24 @@ pub fn run_move_with(
                 continue;
             }
         };
-        if replaced {
-            outcome.replaced += 1;
-        }
         prog.note_current(src);
-        let item: Result<bool, FileOpError> = if !test_seam::forced_cross_volume()
-            && same_volume(src, &plan.dest_dir)
-        {
-            match fs::rename(src, &dst) {
-                Ok(()) => {
-                    // Credit the whole item's bytes/items in one jump.
+        let same = !test_seam::forced_cross_volume() && same_volume(src, &plan.dest_dir);
+        let item = if same {
+            publish(src, &dst, replaced)
+                .map_err(|e| FileOpError::from_io(&e, src))
+                .map(|()| {
                     prog.add_bytes(plan.source_bytes.get(i).copied().unwrap_or(0) * weight);
                     prog.add_items(plan.source_items.get(i).copied().unwrap_or(0));
-                    Ok(true)
-                }
-                Err(e) => Err(FileOpError::from_io(&e, src)),
-            }
+                    true
+                })
         } else {
-            // Cross-volume: copy, then delete the source only when its copy
-            // fully landed (a cancelled copy leaves the source intact).
-            match copy_item(src, &dst, prog, cancel, &mut ctx) {
-                Ok(false) => Ok(false),
-                Ok(true) => match fs::symlink_metadata(src) {
-                    Ok(meta) => {
-                        let removed = if meta.is_dir() && !meta.is_symlink() {
-                            fs::remove_dir_all(src)
-                        } else {
-                            fs::remove_file(src)
-                        };
-                        removed
-                            .map(|_| true)
-                            .map_err(|e| FileOpError::from_io(&e, src))
-                    }
-                    Err(e) => Err(FileOpError::from_io(&e, src)),
-                },
-                Err(e) => Err(e),
-            }
+            transfer_item(src, &dst, replaced, true, prog, cancel, &mut ctx, || {})
         };
         match item {
-            Ok(true) => outcome.created.push((src.clone(), dst)),
+            Ok(true) => {
+                outcome.replaced += u64::from(replaced);
+                outcome.created.push((src.clone(), dst));
+            }
             Ok(false) => {
                 outcome.cancelled = true;
                 outcome.verified = ctx.verified;
@@ -1548,6 +1681,7 @@ mod mac {
         };
         let flags = (libc::COPYFILE_DATA
             | libc::COPYFILE_METADATA
+            | libc::COPYFILE_EXCL
             | libc::COPYFILE_NOFOLLOW
             | libc::COPYFILE_DATA_SPARSE) as libc::copyfile_flags_t;
         // SAFETY: state is live; the callback fn pointer and ctx both
@@ -1572,6 +1706,11 @@ mod mac {
         }
         if rc == 0 {
             return Ok(true);
+        }
+        // COPYFILE_EXCL can fail because another writer got there first.
+        // In that case the existing file is never ours to clean up.
+        if err.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(FileOpError::from_io(&err, dst));
         }
         // The callback returned COPYFILE_QUIT → copyfile fails with
         // ECANCELED. Treat any cancel-flagged failure as cancellation,
@@ -1803,6 +1942,19 @@ mod tests {
         assert_eq!(fs::read(dest.join("dir/f.txt")).unwrap(), b"payload");
         assert_eq!(out.created, vec![(src, dest.join("dir"))]);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn plan_rejects_alias_into_source() {
+        let root = scratch("recursive-alias");
+        let src = root.join("tree");
+        let dir = src.join("nested");
+        fs::create_dir_all(&dir).unwrap();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&dir, &alias).unwrap();
+        assert!(plan_transfer(&[src], &alias, &TransferProgress::new(), &no_cancel()).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -2112,8 +2264,7 @@ mod verify_tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("ferail-verify-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ferail-verify-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -2199,6 +2350,67 @@ mod verify_tests {
     }
 
     #[test]
+    fn replacement_is_committed_only_after_success() {
+        let _cross = CrossVolume::on();
+        let root = scratch("safe-replace");
+        let src = root.join("src/a.txt");
+        let dest = root.join("dest");
+        let target = dest.join("a.txt");
+        write(&src, b"new");
+        write(&target, b"old");
+        let prog = TransferProgress::new();
+        let plan = plan(std::slice::from_ref(&src), &dest, &prog);
+        let cancel = AtomicBool::new(false);
+        let opts = TransferOpts {
+            verify: true,
+            before_verify: Some(&corrupt),
+            ..Default::default()
+        };
+        let policy = |_: &Path| CollisionPolicy::Replace;
+        assert!(run_copy_with(&plan, &policy, &opts, &prog, &cancel)
+            .unwrap()
+            .has_failures());
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        fs::remove_file(&src).unwrap();
+        assert!(run_copy(&plan, &policy, &prog, &cancel)
+            .unwrap()
+            .has_failures());
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn move_keeps_changes_made_during_copy() {
+        let _cross = CrossVolume::on();
+        let root = scratch("late-arrival");
+        let src = root.join("src");
+        let dest = root.join("dest");
+        write(&src.join("a"), b"original");
+        fs::create_dir(&dest).unwrap();
+        let prog = TransferProgress::new();
+        let plan = plan(std::slice::from_ref(&src), &dest, &prog);
+        let hook = |_: &Path| write(&src.join("late"), b"new");
+        let opts = TransferOpts {
+            verify: true,
+            before_verify: Some(&hook),
+            ..Default::default()
+        };
+        let out = run_move_with(
+            &plan,
+            &|_| CollisionPolicy::KeepBoth,
+            &opts,
+            &prog,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(out.has_failures());
+        assert_eq!(fs::read(src.join("late")).unwrap(), b"new");
+        assert_eq!(fs::read(src.join("a")).unwrap(), b"original");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn corrupted_copy_fails_and_is_removed() {
         let _cross = CrossVolume::on();
         let root = scratch("corrupt");
@@ -2235,7 +2447,10 @@ mod verify_tests {
             !dest.join("a.txt").exists(),
             "a copy that failed verification must not be left behind"
         );
-        assert!(cache.0.borrow().is_empty(), "nothing recorded for a bad copy");
+        assert!(
+            cache.0.borrow().is_empty(),
+            "nothing recorded for a bad copy"
+        );
         assert_eq!(fs::read(&src).unwrap(), b"precious bytes");
         let _ = fs::remove_dir_all(&root);
     }

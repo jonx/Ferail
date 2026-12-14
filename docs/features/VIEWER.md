@@ -137,10 +137,14 @@ the render path touches a file, a process, or SQLite.
   A future iter can swap the shell-out for `QLThumbnailGenerator` via
   `objc2-quick-look-thumbnailing` **[mac]**.
 - Failure → `Failed` state with a quiet broken-image glyph; never blocks nav.
-- `ViewerCache`: HashMap + LRU order, **byte budget 384 MB** (const,
-  revisit when real photo libraries are tested). One in-flight decode per
-  path (Pending entry), stale results still cached (useful for back-nav)
-  but only `cx.notify()` when current.
+- `ViewerCache` uses a 384 MiB budget and protects the displayed frame.
+  One full-resolution decode runs per viewer. A navigation replaces the
+  queue with the new current item and at most two neighbours. The decoder
+  checks the image header and pixel budget before allocating the raster.
+  Raster input is limited to 96 million pixels and 384 MiB of decoded data.
+- The mpv worker owns library loading, stream creation, polling and shutdown.
+  The viewer exchanges controls and frames over bounded channels and uses
+  the native player if the worker cannot open the media.
 - Decode of the *current* image registers a `TaskKind::Preview`-style task in
   the registry only if it takes visible time: v1: skip registry, the
   in-window spinner is the feedback. Prefetches are always silent.

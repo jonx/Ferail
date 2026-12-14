@@ -1,3 +1,4 @@
+use crate::file_list::FileDragTarget as _;
 use std::{
     ops::Range,
     rc::Rc,
@@ -2934,8 +2935,8 @@ where
             // top/bottom edge, so off-screen rows (folders) become
             // reachable as drop targets. Keyed on `ExternalPaths` so
             // column-reorder/resize drags don't trigger it.
-            .on_drag_move(cx.listener(
-                |this, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _window, _cx| {
+            .on_files_move(
+                cx.listener(|this, e: &crate::file_list::FilesMove, _window, _cx| {
                     this.scroll_list_by_drag(e.event.position);
                 },
             ))

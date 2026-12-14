@@ -28,6 +28,12 @@
 //! immediate, long enough that idle CPU stays near zero.
 
 use std::collections::HashSet;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+const MAX_EVENTS: usize = 256;
+const MAX_PATHS: usize = 64;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
@@ -51,6 +57,7 @@ enum WatchCmd {
 pub struct FsWatcher {
     commands: Sender<WatchCmd>,
     receiver: Receiver<Event>,
+    overflow: Arc<AtomicBool>,
     /// UI-side mirror of the *requested* watch roots. Used only to
     /// match incoming event paths to roots in
     /// [`Self::drain_reload_relevant_paths`]; the worker keeps the
@@ -61,26 +68,23 @@ pub struct FsWatcher {
 
 impl FsWatcher {
     pub fn new() -> Result<Self> {
-        let (tx, rx) = channel();
+        let (tx, rx) = std::sync::mpsc::sync_channel(MAX_EVENTS);
+        let overflow = Arc::new(AtomicBool::new(false));
+        let lost = overflow.clone();
         // Constructing the watcher itself does no path I/O: it just
         // spins up the FSEvents/inotify machinery, so it's safe here;
         // only `watch`/`unwatch` calls must stay on the worker.
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
-            match res {
-                Ok(ev) => {
-                    // Drop send errors silently: the receiver side may
-                    // have been torn down (window closed) before the
-                    // watcher thread finished its last batch.
-                    let _ = tx.send(ev);
-                }
-                Err(_) => {
-                    // A watcher *error* is notify's "events were lost,
-                    // rescan" signal (inotify queue overflow, FSEvents
-                    // must-rescan). Dropping it would leave listings
-                    // permanently stale: surface it as an empty-paths
-                    // event, which the drain treats as everything-dirty.
-                    let _ = tx.send(Event::new(EventKind::Other));
-                }
+            let Ok(ev) = res else {
+                lost.store(true, Ordering::Release);
+                return;
+            };
+            if ev.need_rescan()
+                || ev.paths.is_empty()
+                || ev.paths.len() > MAX_PATHS
+                || (!matches!(ev.kind, EventKind::Access(_)) && tx.try_send(ev).is_err())
+            {
+                lost.store(true, Ordering::Release);
             }
         })?;
 
@@ -143,6 +147,7 @@ impl FsWatcher {
         Ok(Self {
             commands: cmd_tx,
             receiver: rx,
+            overflow,
             watched: HashSet::new(),
         })
     }
@@ -176,30 +181,24 @@ impl FsWatcher {
     /// (Open / ReadAccess) since they don't change the listing.
     pub fn drain_reload_relevant_paths(&self) -> Vec<PathBuf> {
         let mut relevant = HashSet::new();
-        while let Ok(ev) = self.receiver.try_recv() {
-            let should_reload = matches!(
-                ev.kind,
-                EventKind::Create(_)
-                    | EventKind::Modify(_)
-                    | EventKind::Remove(_)
-                    | EventKind::Other
-            );
-            if !should_reload {
+        let all = self.overflow.swap(false, Ordering::AcqRel);
+        for ev in self.receiver.try_iter().take(MAX_EVENTS) {
+            if all {
                 continue;
             }
-
-            if ev.paths.is_empty() {
-                relevant.extend(self.watched.iter().cloned());
-                continue;
-            }
-
             for changed in &ev.paths {
-                for root in &self.watched {
-                    if changed == root || changed.parent() == Some(root.as_path()) {
-                        relevant.insert(root.clone());
+                for candidate in [Some(changed.as_path()), changed.parent()]
+                    .into_iter()
+                    .flatten()
+                {
+                    if self.watched.contains(candidate) && !relevant.contains(candidate) {
+                        relevant.insert(candidate.to_owned());
                     }
                 }
             }
+        }
+        if all {
+            return self.watched.iter().cloned().collect();
         }
         relevant.into_iter().collect()
     }
@@ -224,3 +223,30 @@ pub const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// only rate-limited. This is throttling, not suppression: it does not
 /// compare contents or skip work that would surface a change.
 pub const RELOAD_DEBOUNCE: Duration = Duration::from_millis(750);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn coalesces_children_and_recovers_overflow() {
+        let (tx, receiver) = channel();
+        let (commands, _) = channel();
+        let watcher = FsWatcher {
+            commands,
+            receiver,
+            watched: HashSet::from(["one".into(), "two".into()]),
+            overflow: Arc::new(AtomicBool::new(false)),
+        };
+        for _ in 0..3 {
+            tx.send(Event::new(EventKind::Other).add_path("one/a".into()))
+                .unwrap();
+        }
+        assert_eq!(
+            watcher.drain_reload_relevant_paths(),
+            vec![PathBuf::from("one")]
+        );
+        watcher.overflow.store(true, Ordering::Release);
+        assert_eq!(watcher.drain_reload_relevant_paths().len(), 2);
+        assert!(watcher.drain_reload_relevant_paths().is_empty());
+    }
+}

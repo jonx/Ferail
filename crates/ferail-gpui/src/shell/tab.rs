@@ -647,6 +647,7 @@ pub struct Tab {
     /// Invalidates background regroup results superseded by a newer slider
     /// value or scan.
     pub similar_regroup_generation: u64,
+    pub similar_cancel: Option<Arc<AtomicBool>>,
     /// Member last focused in the duplicate-card panel. Similar Images uses
     /// this as the starting item when Space opens the current group in the
     /// full-size viewer. It is presentation state only and never persisted.
@@ -744,6 +745,20 @@ pub struct Tab {
 }
 
 impl Tab {
+    pub fn invalidate_regroup(&mut self) {
+        if let Some(cancel) = self.similar_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.similar_regroup_generation = self.similar_regroup_generation.wrapping_add(1);
+    }
+
+    pub fn clear_duplicate_results(&mut self) {
+        self.invalidate_regroup();
+        self.dupe_groups = Vec::new();
+        self.similar_image_index = Arc::default();
+        self.dupe_panel_focus = None;
+    }
+
     /// Whether `id` belongs to the logical selection.  When
     /// `selection_all` is set, `selection` stores the exceptions.
     pub fn is_selected(&self, id: NodeId) -> bool {
@@ -827,6 +842,7 @@ impl Tab {
             dupe_groups: Vec::new(),
             similar_image_index: Arc::new(Vec::new()),
             similar_regroup_generation: 0,
+            similar_cancel: None,
             dupe_panel_focus: None,
             dupe_panel_scroll: VirtualListScrollHandle::new(),
             last_error: None,

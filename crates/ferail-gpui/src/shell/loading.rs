@@ -345,6 +345,7 @@ mod filter_tests {
 }
 
 pub(super) fn run_tree_children_load(fs: Arc<NativeFs>, path: PathBuf) -> Vec<TreeChild> {
+    ferail_core::path_guard::assert_off_ui_thread("run_tree_children_load");
     let mut children: Vec<TreeChild> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(path) {
         for dirent in rd.flatten() {

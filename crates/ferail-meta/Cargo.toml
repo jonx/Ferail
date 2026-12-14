@@ -15,5 +15,5 @@ check-cfg = ['cfg(target_os, values("aros"))']
 
 [dependencies]
 ferail-core.workspace = true
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 uuid.workspace = true

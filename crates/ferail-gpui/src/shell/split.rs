@@ -10,6 +10,7 @@
 //! runs, which is why every handler that resolves against the active tab
 //! works unchanged in either pane.
 
+use crate::file_list::FileDragTarget as _;
 use gpui::{
     Axis, Bounds, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseMoveEvent,
     ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
@@ -472,8 +473,8 @@ impl Shell {
                             this.focus_pane_tab(id, cx);
                         }
                     }))
-                    .on_drag_move(cx.listener(
-                        move |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                    .on_files_move(cx.listener(
+                        move |this, event: &crate::file_list::FilesMove, _, cx| {
                             if event.bounds.contains(&event.event.position) {
                                 this.focus_pane_tab(id, cx);
                             }

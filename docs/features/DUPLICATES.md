@@ -252,8 +252,8 @@ impl NativeFs {
     ) -> Option<EnumerationError>;
 }
 
-// Zero-copy remediation (macOS/APFS): unlink the victim, clonefile the keeper
-// into its path. Reclaims the bytes without losing the file.
+// Stage an APFS clone, check byte equality, copy the target metadata,
+// and revalidate both files before renaming the clone into place.
 pub fn clone_dedup(keeper: &Path, victim: &Path) -> Result<(), String>;
 ```
 

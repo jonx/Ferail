@@ -1387,7 +1387,11 @@ impl ShellArgs {
         cx: &mut AsyncApp,
     ) {
         for path in self.navigate.iter() {
-            let p = canonicalize_or_passthrough(path);
+            let path = path.clone();
+            let p = cx
+                .background_executor()
+                .spawn(async move { canonicalize_or_passthrough(&path) })
+                .await;
             shell.update(cx, |s, cx| s.navigate(p, cx));
         }
         if self.navigate_parent {
@@ -1404,7 +1408,11 @@ impl ShellArgs {
                 .await;
         }
         for path in self.new_tabs.iter() {
-            let p = canonicalize_or_passthrough(path);
+            let path = path.clone();
+            let p = cx
+                .background_executor()
+                .spawn(async move { canonicalize_or_passthrough(&path) })
+                .await;
             // `make_tab` needs `&mut Window` to build the TableState
             // entity and subscribe to it, so route through the
             // window handle rather than the shell entity directly.
@@ -1435,9 +1443,13 @@ impl ShellArgs {
             });
         }
         for path in self.expand.iter() {
-            let p = canonicalize_or_passthrough(path);
+            let path = path.clone();
+            let p = cx
+                .background_executor()
+                .spawn(async move { canonicalize_or_passthrough(&path) })
+                .await;
             shell.update(cx, |s, cx| {
-                s.reveal_path_in_tree(&p);
+                s.reveal_path_in_tree(&p, cx);
                 cx.notify();
             });
         }

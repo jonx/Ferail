@@ -359,26 +359,11 @@ Net-new, but each sits on plumbing that already exists.
 - Move remaining expensive metadata reads off synchronous UI paths (preview
   generation, large-folder bookkeeping), and audit render paths for accidental
   `PathBuf` resolution or filesystem calls.
-- **Prime Directive: the one surviving UI-thread I/O.** NSPasteboard reads and
-  writes in the copy, cut and paste handlers run on the main thread. They are
-  fast (no per-path stat: the handlers pre-collect cached `is_dir`), and this is
-  listed for strict-compliance completeness.
-- **Prime Directive: the mpv backend opens and tears down from render.**
-  With the mpv backend selected, `ViewerWindow::render` reaches
-  `open_video_stream`, which stats the library candidates and `dlopen`s libmpv
-  on first use, then runs `mpv_create`, `mpv_initialize` and a synchronous
-  `loadfile`; stepping off a video runs `mpv_terminate_destroy` from render
-  too. The library handle is a thread-local `Rc`, so the fix is a design
-  change: load the library and open or destroy streams on a dedicated mpv
-  thread, with the viewer holding a handle that reports readiness.
-- **Prime Directive: unguarded helpers.** `Shell::ensure_tree_children` and
-  `Shell::reveal_path_in_tree` enumerate synchronously and are reachable only
-  from the `--expand` screenshot harness; route the harness through
-  `run_tree_children_load` and add `assert_off_ui_thread`. Add the same assert
-  to `shell::path::canonicalize_for_identity` after confirming the
-  `favorites_section.rs` and `create_checksum.rs` callers are on a worker.
-  Clippy's deny list covers `Command::output` and `status` but not `spawn` or
-  `Child::wait`.
+- **Clipboard follow-up.** A paste with no file URLs still asks GPUI for
+  image data on the foreground thread. Move image retrieval to the clipboard
+  worker as well, preserving platform-specific image formats.
+- **Prime Directive checks.** Extend Clippy's process checks to
+  `Command::spawn` and `Child::wait` and document worker-only exceptions.
 - **Integrity follow-ups** ([INTEGRITY.md](docs/features/INTEGRITY.md)): run a
   verified copy across two real volumes; record sub-second times from Find
   Duplicates and Compare Folders too; verify elevated retries and the copy

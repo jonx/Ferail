@@ -28,6 +28,7 @@ pub mod ebook;
 pub mod folder_compare;
 pub mod file_ops;
 pub mod git;
+pub mod guarded;
 mod icons;
 pub mod image_meta;
 pub mod integrity;

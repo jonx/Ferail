@@ -27,6 +27,10 @@ mod asset_dispatcher;
 pub mod assets;
 pub mod boot;
 pub mod clipboard_history;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod file_clipboard;
+#[cfg(any(target_os = "linux", target_os = "aros"))]
+pub use platform_shell as file_clipboard;
 pub mod bulk_rename;
 pub mod create_checksum;
 pub mod diagnostics;

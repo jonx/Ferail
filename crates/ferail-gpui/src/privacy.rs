@@ -55,6 +55,21 @@ impl Policy {
         }
     }
 
+    pub fn filter_session(&self, state: &mut AppState) {
+        if state.session_tabs.is_empty() && self.keeps_session() {
+            if state
+                .last_dir
+                .as_ref()
+                .is_some_and(|p| self.exclusions.covers(p))
+            {
+                state.last_dir = None;
+            }
+        } else {
+            self.session(&state.session_tabs, state.session_active)
+                .store(state);
+        }
+    }
+
     /// The policy in force. Cache-backed, no I/O after the first load.
     pub fn current() -> Self {
         Self::from_state(&app_state::load())
@@ -140,6 +155,7 @@ pub fn session_frozen() -> bool {
 /// switch at once, the metadata store on the background executor. Called
 /// at window boot and after every privacy setting change.
 pub fn apply(cx: &mut App) {
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     let policy = Policy::current();
     // A shorter Paste from History retention takes effect at once.
     if let Some(process) = process(cx) {
@@ -161,7 +177,7 @@ pub fn apply(cx: &mut App) {
     };
     cx.background_spawn(async move {
         if let Ok(mut guard) = db.lock() {
-            apply_to_db(&mut guard, &policy);
+            apply_to_db(&mut guard, &policy, generation);
         }
     })
     .detach();
@@ -174,13 +190,26 @@ fn process(cx: &App) -> Option<std::rc::Rc<crate::process_state::ProcessState>> 
         .map(|global| global.0.clone())
 }
 
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
 /// Configure a metadata store for `policy`. Blocking (SQLite): background
 /// executor only.
-pub fn apply_to_db(db: &mut ferail_meta::MetadataDb, policy: &Policy) {
-    if let Err(error) = db.set_ephemeral(policy.remember_nothing) {
+pub fn apply_to_db(db: &mut ferail_meta::MetadataDb, policy: &Policy, expected: u64) {
+    if expected != generation() {
+        return;
+    }
+    if let Err(error) = db.configure_privacy(
+        &GENERATION,
+        expected,
+        policy.remember_nothing,
+        policy.exclusions.clone(),
+    ) {
         crate::log_warn!(90, "privacy: session-only store failed: {error}");
     }
-    db.set_exclusions(policy.exclusions.clone());
+
     if let Err(error) = db.purge_excluded() {
         crate::log_warn!(90, "privacy: purge of excluded locations failed: {error}");
     }
@@ -378,6 +407,24 @@ mod tests {
             let saved = policy(state).session(&paths(&["/a", "/b"]), Some(0));
             assert_eq!(saved, Session::default());
         }
+    }
+
+    #[test]
+    fn exclusions_apply_to_saved_tabs_and_legacy_last_folder() {
+        let mut state = AppState {
+            last_dir: Some("/secret/x".into()),
+            session_tabs: paths(&["/secret/x", "/public"]),
+            session_active: Some(0),
+            privacy_excluded: paths(&["/secret"]),
+            ..Default::default()
+        };
+        Policy::from_state(&state).filter_session(&mut state);
+        assert_eq!(state.session_tabs, paths(&["/public"]));
+        assert_eq!(state.last_dir, Some("/public".into()));
+        state.session_tabs.clear();
+        state.last_dir = Some("/secret/legacy".into());
+        Policy::from_state(&state).filter_session(&mut state);
+        assert!(state.last_dir.is_none());
     }
 
     #[test]

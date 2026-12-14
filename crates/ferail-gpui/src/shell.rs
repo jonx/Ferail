@@ -74,7 +74,7 @@ pub use actions::*;
 pub use dock::{DockEdge, DockState, ScreenFrame};
 use loading::{
     LISTING_CHANNEL_BATCHES, LISTING_UI_ROWS_PER_TICK, LISTING_UI_TICK_MS, LoadBatch, LoadMsg,
-    LoadUiUpdate, dir_has_subdir, error_copy, middle_truncate_path, run_directory_load_streaming,
+    LoadUiUpdate, error_copy, middle_truncate_path, run_directory_load_streaming,
     run_tree_children_load,
 };
 pub use path::{
@@ -121,15 +121,33 @@ enum FileOpUndo {
 /// keep an inline surface mounted while their worker runs.
 type FileOpSettled = Box<dyn FnOnce(&mut Shell, Option<String>, &mut Context<Shell>) + 'static>;
 
+use ferail_fs_native::guarded::Snapshot;
+
 impl FileOpUndo {
-    fn push(self, shell: &mut Shell, created: Vec<PathBuf>) {
+    fn snapshots(&self, result: &Result<Vec<PathBuf>, String>) -> Vec<Snapshot> {
+        let cancel = AtomicBool::new(false);
+        let Ok(paths) = result else { return Vec::new() };
+        match self {
+            Self::RemoveCreatedResult => paths
+                .iter()
+                .map(|p| Snapshot::capture(p, &cancel))
+                .collect::<std::io::Result<_>>()
+                .unwrap_or_default(),
+            Self::DeleteFolder(p) => Snapshot::capture(p, &cancel).into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn push(self, shell: &mut Shell, created: Vec<Snapshot>) {
         match self {
             FileOpUndo::None => {}
             FileOpUndo::Rename { current, original } => {
                 shell.push_undo(UndoOp::Rename { current, original });
             }
-            FileOpUndo::DeleteFolder(path) => {
-                shell.push_undo(UndoOp::DeleteFolder(path));
+            FileOpUndo::DeleteFolder(_) => {
+                if let Some(snapshot) = created.into_iter().next() {
+                    shell.push_undo(UndoOp::DeleteFolder(snapshot));
+                }
             }
             FileOpUndo::RemoveCreatedResult => {
                 if !created.is_empty() {
@@ -150,7 +168,7 @@ pub enum UndoOp {
     /// Rename `current` back to `original`.
     Rename { current: PathBuf, original: PathBuf },
     /// Delete the folder we just created.
-    DeleteFolder(PathBuf),
+    DeleteFolder(Snapshot),
     /// Undo an add: remove the favorite that was just created.
     AddFavorite(ferail_core::favorites::FavoriteId),
     /// Undo a remove: restore the captured favorite at its prior
@@ -173,7 +191,7 @@ pub enum UndoOp {
     /// Undo a copy: delete the items it created. Only registered when
     /// the copy replaced nothing, undoing a replace would delete the
     /// sole remaining version.
-    RemoveCreated(Vec<PathBuf>),
+    RemoveCreated(Vec<Snapshot>),
     /// Undo a move-to-trash: rename each `(original, trashed)` pair's
     /// trashed location back to its original. Pairs come from
     /// `trashItemAtURL`'s resulting URL [mac]; ops whose resulting
@@ -192,13 +210,10 @@ impl UndoOp {
     fn apply_fs(&self) -> Result<(), String> {
         match self {
             UndoOp::Rename { current, original } => {
-                #[cfg(target_os = "aros")]
                 let renamed = ferail_fs_native::rename::rename_no_replace(current, original);
-                #[cfg(not(target_os = "aros"))]
-                let renamed = std::fs::rename(current, original);
                 renamed.map_err(|e| e.to_string())
             }
-            UndoOp::DeleteFolder(p) => std::fs::remove_dir(p).map_err(|e| e.to_string()),
+            UndoOp::DeleteFolder(p) => p.remove_unchanged().map_err(|e| e.to_string()),
             UndoOp::MoveBack(pairs) => {
                 for (from, to) in pairs {
                     // Same guard as TrashRestore: if something new
@@ -211,7 +226,8 @@ impl UndoOp {
                         )
                         .to_string());
                     }
-                    std::fs::rename(to, from).map_err(|e| e.to_string())?;
+                    ferail_fs_native::rename::rename_no_replace(to, from)
+                        .map_err(|e| e.to_string())?;
                 }
                 Ok(())
             }
@@ -233,12 +249,11 @@ impl UndoOp {
             }
             UndoOp::RemoveCreated(paths) => {
                 for p in paths {
-                    let meta = std::fs::symlink_metadata(p).map_err(|e| e.to_string())?;
-                    if meta.is_dir() && !meta.is_symlink() {
-                        std::fs::remove_dir_all(p).map_err(|e| e.to_string())?;
-                    } else {
-                        std::fs::remove_file(p).map_err(|e| e.to_string())?;
-                    }
+                    p.check(&AtomicBool::new(false))
+                        .map_err(|e| e.to_string())?;
+                }
+                for p in paths {
+                    p.remove_unchanged().map_err(|e| e.to_string())?;
                 }
                 Ok(())
             }
@@ -251,7 +266,8 @@ impl UndoOp {
                         )
                         .to_string());
                     }
-                    std::fs::rename(trashed, original).map_err(|e| e.to_string())?;
+                    ferail_fs_native::rename::rename_no_replace(trashed, original)
+                        .map_err(|e| e.to_string())?;
                 }
                 Ok(())
             }
@@ -309,7 +325,7 @@ impl UndoOp {
                 push(Some(current));
                 push(Some(original));
             }
-            UndoOp::DeleteFolder(p) => push(Some(p)),
+            UndoOp::DeleteFolder(p) => push(Some(&p.path)),
             UndoOp::MoveBack(pairs) | UndoOp::MoveBackCross(pairs) => {
                 for (from, to) in pairs {
                     push(Some(from));
@@ -318,7 +334,7 @@ impl UndoOp {
             }
             UndoOp::RemoveCreated(paths) => {
                 for p in paths {
-                    push(Some(p));
+                    push(Some(&p.path));
                 }
             }
             UndoOp::TrashRestore(pairs) => {
@@ -369,6 +385,7 @@ fn copy_back_moved_item(original: &Path, moved: &Path) -> Result<(), String> {
     };
     let prog = TransferProgress::new();
     let cancel = AtomicBool::new(false);
+    let snapshot = Snapshot::capture(moved, &cancel).map_err(|e| e.to_string())?;
     let sources = [moved.to_path_buf()];
     let plan = engine::plan_transfer(&sources, dest_dir, &prog, &cancel)
         .map_err(|e| format!("{}: {e}", moved.display()))?;
@@ -392,29 +409,11 @@ fn copy_back_moved_item(original: &Path, moved: &Path) -> Result<(), String> {
     };
     if landed != original {
         // The forward move Keep-Both-renamed the item; restore the
-        // original leaf name. On failure, drop the copy we just made
-        // (it's a duplicate) and keep `moved` as the surviving version.
-        if let Err(e) = std::fs::rename(landed, original) {
-            let _ = remove_file_or_tree(landed);
-            return Err(format!("{}: {e}", landed.display()));
-        }
+        // original leaf name. Preserve both copies on a collision.
+        ferail_fs_native::rename::rename_no_replace(landed, original)
+            .map_err(|e| format!("{}: {e}", landed.display()))?;
     }
-    // Copy-back landed: delete the moved copy (symlink-safe, same
-    // removal the forward cross-volume move uses).
-    remove_file_or_tree(moved)
-}
-
-/// Symlink-safe removal of one path: a real directory removes
-/// recursively, anything else (file or symlink, never followed)
-/// removes as a file. Mirrors the forward move's source deletion.
-fn remove_file_or_tree(path: &Path) -> Result<(), String> {
-    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let removed = if meta.is_dir() && !meta.is_symlink() {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
-    };
-    removed.map_err(|e| format!("{}: {e}", path.display()))
+    snapshot.remove_unchanged().map_err(|e| e.to_string())
 }
 
 fn file_op_error_notification(
@@ -1237,6 +1236,7 @@ impl Shell {
         if let Some(directory_cancel) = tab.load_cancel.take() {
             directory_cancel.store(true, Ordering::Relaxed);
         }
+        tab.clear_duplicate_results();
         tab.tool_result = None;
         tab.last_error = None;
         tab.platform_namespace = Some(session);
@@ -2155,60 +2155,60 @@ impl Shell {
             },
         );
 
-        // Foreground-executor polling task. Wakes every POLL_INTERVAL,
-        // drains the channel, asks the Shell to reload if anything
-        // changed. Stops when this.update returns Err: that means
-        // the Shell entity has been dropped.
-        let poll_watcher = process.watcher.clone();
-        let poll_process = process.clone();
-        cx.spawn(async move |this, cx| {
-            // Per-directory reload throttle (leading edge). Pending dirty
-            // paths carry across polls; a directory reloads at once on its
-            // first event, then at most once per RELOAD_DEBOUNCE while events
-            // keep arriving, coalescing FSEvents bursts without ever dropping
-            // a change (see `RELOAD_DEBOUNCE`).
-            let mut last_reload: std::collections::HashMap<PathBuf, std::time::Instant> =
-                std::collections::HashMap::new();
-            let mut pending: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
-            loop {
-                cx.background_executor().timer(POLL_INTERVAL).await;
-                if let Some(w) = poll_watcher.borrow().as_ref() {
-                    pending.extend(w.drain_reload_relevant_paths());
-                }
-                if pending.is_empty() {
-                    continue;
-                }
-                let now = std::time::Instant::now();
-                // Surface only the paths whose throttle window has elapsed;
-                // the rest stay pending for a later poll (no change is lost).
-                let mut due: Vec<PathBuf> = Vec::new();
-                pending.retain(|p| {
-                    let ready = last_reload
-                        .get(p)
-                        .is_none_or(|t| now.duration_since(*t) >= RELOAD_DEBOUNCE);
-                    if ready {
-                        due.push(p.clone());
-                        false
-                    } else {
-                        true
+        // One process-wide consumer. Closing the window that started
+        // the poll must not retire a dirty batch belonging to another.
+        if !process.watcher_polling.replace(true) {
+            let poll_process = std::rc::Rc::downgrade(&process);
+            cx.spawn(async move |_this, cx| {
+                // Per-directory reload throttle (leading edge). Pending dirty
+                // paths carry across polls; a directory reloads at once on its
+                // first event, then at most once per RELOAD_DEBOUNCE while events
+                // keep arriving, coalescing FSEvents bursts without ever dropping
+                // a change (see `RELOAD_DEBOUNCE`).
+                let mut last_reload: std::collections::HashMap<PathBuf, std::time::Instant> =
+                    std::collections::HashMap::new();
+                let mut pending: std::collections::HashSet<PathBuf> =
+                    std::collections::HashSet::new();
+                loop {
+                    cx.background_executor().timer(POLL_INTERVAL).await;
+                    let Some(poll_process) = poll_process.upgrade() else {
+                        break;
+                    };
+                    if let Some(w) = poll_process.watcher.borrow().as_ref() {
+                        pending.extend(w.drain_reload_relevant_paths());
                     }
-                });
-                if due.is_empty() {
-                    continue;
+                    if pending.is_empty() {
+                        continue;
+                    }
+                    let now = std::time::Instant::now();
+                    // Surface only the paths whose throttle window has elapsed;
+                    // the rest stay pending for a later poll (no change is lost).
+                    let mut due: Vec<PathBuf> = Vec::new();
+                    pending.retain(|p| {
+                        let ready = last_reload
+                            .get(p)
+                            .is_none_or(|t| now.duration_since(*t) >= RELOAD_DEBOUNCE);
+                        if ready {
+                            due.push(p.clone());
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    if due.is_empty() {
+                        continue;
+                    }
+                    for p in &due {
+                        last_reload.insert(p.clone(), now);
+                    }
+                    // Drop throttle entries for directories quiet for a while so
+                    // the map can't grow unbounded over a long session.
+                    last_reload.retain(|_, t| now.duration_since(*t) < RELOAD_DEBOUNCE * 8);
+                    Shell::broadcast_reload_for_process(&poll_process, due, cx);
                 }
-                for p in &due {
-                    last_reload.insert(p.clone(), now);
-                }
-                // Drop throttle entries for directories quiet for a while so
-                // the map can't grow unbounded over a long session.
-                last_reload.retain(|_, t| now.duration_since(*t) < RELOAD_DEBOUNCE * 8);
-                if this.update(cx, |_, _| {}).is_err() {
-                    break;
-                }
-                Shell::broadcast_reload_for_process(&poll_process, due, cx);
-            }
-        })
-        .detach();
+            })
+            .detach();
+        }
 
         // Relative-time tick. The Modified column renders "4 seconds ago"
         // style labels recomputed from `mtime_unix` each paint, so the
@@ -2232,11 +2232,8 @@ impl Shell {
                         .table
                         .read(cx)
                         .delegate()
-                        .entries
-                        .iter()
-                        .map(|e| e.mtime_unix)
-                        .max()
-                        .map(|newest| now - newest)
+                        .newest_mtime()
+                        .map(|newest| now.saturating_sub(newest))
                         .unwrap_or(i64::MAX);
                     const HOUR: i64 = 3_600;
                     const WEEK: i64 = 7 * 86_400;
@@ -3035,6 +3032,7 @@ impl Shell {
                             // Editing the filter while showing a results
                             // view returns to the live directory, then
                             // applies the in-directory filter.
+                            this.tabs[idx].clear_duplicate_results();
                             this.tabs[idx].tool_result = None;
                             let path = this.tabs[idx].current_dir.clone();
                             this.load_path_for_tab(tab_id, path, cx);
@@ -4023,6 +4021,7 @@ impl Shell {
                 state.set_value("", window, cx);
             });
             self.active_tab_mut().filter_text.clear();
+            self.active_tab_mut().clear_duplicate_results();
             self.active_tab_mut().tool_result = None;
             let path = self.active_tab().current_dir.clone();
             self.load_path(path, cx);
@@ -4455,9 +4454,9 @@ impl Shell {
         }
         self.tabs[idx].load_generation = self.tabs[idx].load_generation.wrapping_add(1);
         self.tabs[idx].load_staging = None;
-        self.tabs[idx].dupe_groups.clear();
         let surface = ToolResultSurface::archive(archive, view);
         surface.handle_host_event(ToolHostEvent::HostChanged(ToolHostContext::Docked), cx);
+        self.tabs[idx].clear_duplicate_results();
         self.tabs[idx].tool_result = Some(surface);
         cx.notify();
     }
@@ -4581,11 +4580,11 @@ impl Shell {
         }
         self.tabs[idx].load_generation = self.tabs[idx].load_generation.wrapping_add(1);
         self.tabs[idx].load_staging = None;
-        self.tabs[idx].dupe_groups.clear();
 
         view.update(cx, |view, cx| view.set_dock_owner(None, cx));
         let surface = ToolResultSurface::disk_usage(root, view);
         surface.handle_host_event(ToolHostEvent::HostChanged(ToolHostContext::Docked), cx);
+        self.tabs[idx].clear_duplicate_results();
         self.tabs[idx].tool_result = Some(surface);
         cx.notify();
     }
@@ -4621,6 +4620,7 @@ impl Shell {
         if self.active_tab().tool_result.is_none() {
             return;
         }
+        self.active_tab_mut().clear_duplicate_results();
         self.active_tab_mut().tool_result = None;
         let path = self.active_tab().current_dir.clone();
         self.load_path(path, cx);
@@ -4644,6 +4644,7 @@ impl Shell {
         let archive_id = self.process.fs.id_for_path(&archive);
         let path = {
             let tab = self.active_tab_mut();
+            tab.clear_duplicate_results();
             tab.tool_result = None;
             tab.clear_selection();
             tab.selection.insert(archive_id);
@@ -5319,7 +5320,7 @@ impl Shell {
     /// not wait on app-support directory creation or disk writes.
     /// `theme_pref` is owned by the Settings entity: persisted there
     /// after a tile click, not from Shell.
-    fn save_state_async(&self, cx: &mut Context<Self>) {
+    fn save_state_async(&self, _cx: &mut Context<Self>) {
         // The session is the folder tabs, in order. A tool tab (search,
         // duplicates, an archive) is a result, not a place to reopen.
         let mut active = None;
@@ -5333,21 +5334,17 @@ impl Shell {
             }
             tabs.push(tab.current_dir.clone());
         }
-        let show_hidden = self.show_hidden;
-        let ui_scale = self.ui_scale;
-        cx.background_executor()
-            .spawn(async move {
-                let mut s = app_state::load();
-                if !crate::privacy::session_frozen() {
-                    crate::privacy::Policy::from_state(&s)
-                        .session(&tabs, active)
-                        .store(&mut s);
-                }
-                s.show_hidden = Some(show_hidden);
-                s.ui_scale = Some(ui_scale);
-                app_state::save(&s);
-            })
-            .detach();
+        // Keep the read-modify-write on the same thread as Settings.
+        // Serialization and disk writes run on the coalescing writer.
+        let mut s = app_state::load();
+        if !crate::privacy::session_frozen() {
+            crate::privacy::Policy::from_state(&s)
+                .session(&tabs, active)
+                .store(&mut s);
+        }
+        s.show_hidden = Some(self.show_hidden);
+        s.ui_scale = Some(self.ui_scale);
+        app_state::save(&s);
     }
 
     /// Inner load: re-enumerate the directory + refresh the table +
@@ -6403,6 +6400,7 @@ impl Shell {
             let loaded = cx
                 .background_executor()
                 .spawn(async move {
+                    let generation = crate::privacy::generation();
                     let db = open_metadata_db();
                     let policy = crate::privacy::Policy::current();
                     // Before the first read or write: a session that
@@ -6410,7 +6408,7 @@ impl Shell {
                     // the stored history.
                     if let Some(d) = db.as_ref() {
                         if let Ok(mut g) = d.lock() {
-                            crate::privacy::apply_to_db(&mut g, &policy);
+                            crate::privacy::apply_to_db(&mut g, &policy, generation);
                         }
                     }
                     crate::privacy::prune_reports(&policy);
@@ -6492,11 +6490,25 @@ impl Shell {
                                 })
                                 .collect()
                         });
-                    (db, ant_visits, ant_max, favs_collapsed, favorites, recents)
+                    (
+                        db,
+                        ant_visits,
+                        ant_max,
+                        favs_collapsed,
+                        favorites,
+                        recents,
+                        generation,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let (db, ant_visits, ant_max, favs_collapsed, favorites, recents) = loaded;
+                let (db, ant_visits, ant_max, favs_collapsed, favorites, recents, generation) =
+                    loaded;
+                if generation != crate::privacy::generation() {
+                    this.process.metadata_loaded.set(false);
+                    this.start_metadata_load(cx);
+                    return;
+                }
                 *this.process.metadata_db.borrow_mut() = db.clone();
                 *this.process.ant_visits.borrow_mut() = ant_visits;
                 this.process.ant_max.set(ant_max);
@@ -6771,7 +6783,14 @@ impl Shell {
                 .begin(crate::tasks::TaskKind::FileOp, label, false)
         });
         cx.spawn(async move |_this, cx| {
-            let result = cx.background_executor().spawn(async move { op() }).await;
+            let (result, snapshots, undo) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = op();
+                    let snapshots = undo.snapshots(&result);
+                    (result, snapshots, undo)
+                })
+                .await;
             let created = result.as_ref().ok().cloned().unwrap_or_default();
             let error = result.as_ref().err().cloned();
             let surfaced = if let Some(shell) = weak.upgrade() {
@@ -6805,7 +6824,7 @@ impl Shell {
                             .map(|n| n.to_string_lossy().into_owned())
                             .collect();
                         this.queue_select_names_if_current(&dir, names);
-                        undo.push(this, created_for_undo);
+                        undo.push(this, snapshots);
                     }
                     if let Some(settled) = settled {
                         settled(this, error.clone(), cx);
@@ -8432,6 +8451,7 @@ impl Shell {
         tab.filtered_out.clear();
         tab.range_live = false;
         // Leaving any results view: this commits a real directory.
+        tab.clear_duplicate_results();
         tab.tool_result = None;
         tab.nav.navigate_to(node_id);
         // Any pending screenshot select belongs to the previous
@@ -8616,72 +8636,12 @@ impl Shell {
         .detach();
     }
 
-    /// Make sure `tree_children[path]` is populated. Cheap no-op if
-    /// already cached. On first call, runs `std::fs::read_dir`
-    /// synchronously (consistent with `Shell::load_path`'s sync
-    /// enumeration; a unified async-streaming refactor lives in a
-    /// later iter). Folder-only: files don't appear in the tree.
-    ///
-    /// Hidden entries are *included* in the cache; the renderer
-    /// filters them out based on the live `show_hidden` flag so a
-    /// toggle doesn't require cache invalidation.
-    pub fn ensure_tree_children(&mut self, path: &Path) {
-        if self.tree_children.contains_key(path) {
-            return;
-        }
-        let mut children: Vec<TreeChild> = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(path) {
-            for dirent in rd.flatten() {
-                let p = dirent.path();
-                let Some(name) = p.file_name().and_then(|s| s.to_str()).map(str::to_owned) else {
-                    continue;
-                };
-                // file_type() can be cheap (no extra stat on most
-                // platforms); fall back to metadata() if it errors.
-                let is_dir = match dirent.file_type() {
-                    Ok(ft) => {
-                        ft.is_dir()
-                            || (ft.is_symlink()
-                                && std::fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false))
-                    }
-                    Err(_) => false,
-                };
-                if !is_dir {
-                    continue;
-                }
-                // Same platform hidden contract as run_tree_children_load.
-                let hidden = std::fs::symlink_metadata(&p)
-                    .map(|m| ferail_fs_native::entry_is_hidden(&name, &m))
-                    .unwrap_or_else(|_| name.starts_with('.'));
-                let node_id = self.process.fs.id_for_path(&p);
-                self.process
-                    .node_store
-                    .borrow_mut()
-                    .get_or_create_path_with_id(p.clone(), node_id);
-                let has_subdirs = dir_has_subdir(&p);
-                // Tree label is the displayed leaf (macOS `:` → `/`); the raw
-                // `name` above already drove the hidden check and `path` drives
-                // navigation, so the swap is display-only.
-                let label = ferail_fs_native::paths::display_leaf(&name).into_owned();
-                children.push(TreeChild {
-                    node_id,
-                    path: p,
-                    label,
-                    hidden,
-                    has_subdirs,
-                });
-            }
-            children.sort_by_key(|a| a.label.to_lowercase());
-        }
-        self.tree_children.insert(path.to_path_buf(), children);
-    }
-
     /// Expand `path` and every ancestor in the tree. Used by the
     /// `--expand <path>` CLI flag to reveal a path with the
     /// surrounding hierarchy unfurled. Each directory's children
     /// are also enumerated into
     /// `tree_children` so the first frame already has them.
-    pub fn reveal_path_in_tree(&mut self, path: &Path) {
+    pub fn reveal_path_in_tree(&mut self, path: &Path, cx: &mut Context<Self>) {
         let mut chain: Vec<PathBuf> = vec![path.to_path_buf()];
         let mut cur = path.parent().map(|p| p.to_path_buf());
         while let Some(a) = cur {
@@ -8694,7 +8654,9 @@ impl Shell {
         // builds top-down).
         for a in chain.into_iter().rev() {
             self.expanded.insert(a.clone());
-            self.ensure_tree_children(&a);
+            if !self.tree_children.contains_key(&a) {
+                self.start_tree_children_load(a, cx);
+            }
         }
     }
 }

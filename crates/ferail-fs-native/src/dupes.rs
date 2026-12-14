@@ -25,7 +25,7 @@
 //! they share storage: they are duplicate *file IDs*, not duplicate
 //! *bytes*, and reclaim no space if deleted.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -272,6 +272,7 @@ impl NativeFs {
         mut on_batch: impl FnMut(Vec<DupeFact>),
         mut on_progress: impl FnMut(DupeStats),
     ) -> Option<EnumerationError> {
+        ferail_core::path_guard::assert_off_ui_thread("find_duplicates");
         let canonical_root = match fs::canonicalize(root) {
             Ok(p) => p,
             Err(e) => return Some(map_io_error(&e)),
@@ -334,7 +335,7 @@ impl NativeFs {
                 }
                 stats.files_scanned = stats.files_scanned.saturating_add(1);
                 let node = match opts.mode {
-                    DupeMode::Exact => self.id_for_path(&path),
+                    DupeMode::Exact => self.root(), // replaced only for confirmed members below
                     DupeMode::Similar => {
                         let node = NodeId::from_raw(similar_node_raw).expect("nonzero similar id");
                         similar_node_raw = similar_node_raw.wrapping_add(1).max(1u64 << 63);
@@ -389,7 +390,16 @@ impl NativeFs {
             batch_size,
             cancel,
             &mut stats,
-            &mut on_batch,
+            &mut |mut facts| {
+                for fact in &mut facts {
+                    if let DupeFact::Group { members, .. } = fact {
+                        for member in members {
+                            member.node = self.id_for_path(&member.path);
+                        }
+                    }
+                }
+                on_batch(facts);
+            },
         ) {
             on_progress(stats);
         }
@@ -539,11 +549,12 @@ fn exact_funnel(
             // Full-hash (cache-aware) the partial collision.
             let mut by_full: HashMap<String, Vec<Candidate>> = HashMap::new();
             for c in group {
-                let full = match cache.and_then(|cc| cc.get_full(&c.path, c.size, c.mtime_unix))
-                {
+                let full = match cache.and_then(|cc| cc.get_full(&c.path, c.size, c.mtime_unix)) {
                     Some(h) => h,
                     None => {
-                        let Some(h) = full_hash(&c.path) else {
+                        let Some(h) =
+                            file_content_hash(&c.path, c.size, c.mtime_unix, None, cancel)
+                        else {
                             continue;
                         };
                         stats.bytes_hashed = stats.bytes_hashed.saturating_add(size);
@@ -573,8 +584,7 @@ fn exact_funnel(
                     // Distinct on-disk occupants = members that own
                     // their storage (neither a hard link nor a clone
                     // of an earlier member). Reclaim counts the rest.
-                    let distinct_occupants =
-                        members.iter().filter(|m| !m.shares_storage()).count();
+                    let distinct_occupants = members.iter().filter(|m| !m.shares_storage()).count();
                     stats.groups_found = stats.groups_found.saturating_add(1);
                     buffer.push(DupeFact::Group {
                         mode: DupeMode::Exact,
@@ -640,22 +650,29 @@ fn find_similar_images(
     let signatures: Vec<_> = indexed.iter().map(|item| item.signature).collect();
     stats.phase = DupePhase::Grouping;
     on_progress(*stats);
-    let pairs = crate::perceptual::similarity_pairs(&signatures);
-    let mut active = BTreeSet::new();
-    for pair in pairs {
-        active.insert(pair.a);
-        active.insert(pair.b);
+    let (active, mut clusters) =
+        crate::perceptual::grouped(&signatures, Default::default(), cancel);
+    if cancel.load(Ordering::Relaxed) {
+        return;
     }
-
+    let mut remap = vec![0; signatures.len()];
+    for (to, &from) in active.iter().enumerate() {
+        remap[from] = to;
+    }
+    for cluster in &mut clusters {
+        cluster.medoid = remap[cluster.medoid];
+        for i in &mut cluster.members {
+            *i = remap[*i];
+        }
+    }
     let mut images = Vec::with_capacity(active.len());
-    for index in active {
+    for index in active.iter().copied() {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
         let item = &indexed[index];
-        let thumbnail = crate::perceptual::index_path(&item.candidate.path, SIMILAR_THUMBNAIL_PX)
-            .ok()
-            .map(|indexed| indexed.thumbnail);
+        let thumbnail =
+            crate::perceptual::thumbnail_path(&item.candidate.path, SIMILAR_THUMBNAIL_PX).ok();
         images.push(SimilarImageIndexEntry {
             node: item.candidate.node,
             path: item.candidate.path.clone(),
@@ -668,11 +685,6 @@ fn find_similar_images(
         });
     }
 
-    let active_signatures = images
-        .iter()
-        .map(|image| image.signature)
-        .collect::<Vec<_>>();
-    let clusters = crate::perceptual::similarity_clusters(&active_signatures);
     stats.groups_found = clusters.len() as u64;
     on_batch(vec![DupeFact::SimilarIndex { images, clusters }]);
     on_progress(*stats);
@@ -697,18 +709,12 @@ fn candidate_clone_key(_candidate: &Candidate) -> Option<(u64, i64)> {
 /// macOS-only and runs in [`mark_clones`]. Members with no `file_id`
 /// (non-Unix) are each their own occupant.
 fn build_members(group: Vec<Candidate>) -> Vec<DupeMember> {
-    let mut seen_ids: Vec<(u64, u64)> = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
     let mut members: Vec<DupeMember> = group
         .into_iter()
         .map(|c| {
             let is_hardlink = match c.file_id {
-                Some(id) => {
-                    let dup = seen_ids.contains(&id);
-                    if !dup {
-                        seen_ids.push(id);
-                    }
-                    dup
-                }
+                Some(id) => !seen_ids.insert(id),
                 None => false,
             };
             DupeMember {
@@ -738,41 +744,67 @@ fn mark_clones(members: &mut [DupeMember]) {
     let _ = members;
 }
 
-/// Reclaim a duplicate's bytes *without deleting its name*: remove the
-/// `victim` and recreate it as an APFS clone of `keeper`. The clone
-/// shares the keeper's blocks, so the victim's independent copy is freed
-/// while the file stays present and byte-identical: the zero-copy
-/// counterpart to trashing. macOS/APFS only.
-///
-/// **Destructive and only safe within a confirmed duplicate group.** The
-/// victim's original inode is unlinked; if `clonefile` then fails the
-/// name is momentarily gone, but because keeper and victim were
-/// byte-identical (same full-hash group) the content still lives in the
-/// keeper and the caller can restore by copying it back. Callers must
-/// confirm with the user and should only offer this on an APFS volume.
+/// Stage the clone beside the victim. A scan is only a hint: the paths
+/// may have changed since confirmation. Verify the actual staged bytes.
 #[cfg(target_os = "macos")]
 pub fn clone_dedup(keeper: &Path, victim: &Path) -> Result<(), String> {
+    ferail_core::path_guard::assert_off_ui_thread("clone_dedup");
+    clone_checked(keeper, victim).map_err(|e| format!("{}: {e}", victim.display()))
+}
+
+#[cfg(target_os = "macos")]
+fn clone_checked(keeper: &Path, victim: &Path) -> std::io::Result<()> {
+    use crate::guarded::Stamp;
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
-
-    let keeper_c = CString::new(keeper.as_os_str().as_bytes())
-        .map_err(|_| "clone_dedup: keeper path contains NUL".to_string())?;
-    let victim_c = CString::new(victim.as_os_str().as_bytes())
-        .map_err(|_| "clone_dedup: victim path contains NUL".to_string())?;
-    // clonefile refuses to overwrite an existing destination, so drop the
-    // victim first. (It is byte-identical to the keeper we're about to
-    // clone, so no unique data is lost.)
-    std::fs::remove_file(victim).map_err(|e| format!("remove {}: {e}", victim.display()))?;
-    let rc = unsafe { libc::clonefile(keeper_c.as_ptr(), victim_c.as_ptr(), 0) };
-    if rc != 0 {
-        let err = std::io::Error::last_os_error();
-        return Err(format!(
-            "clonefile {} \u{2192} {}: {err}",
-            keeper.display(),
-            victim.display()
-        ));
+    use std::os::unix::fs::MetadataExt;
+    let a = fs::symlink_metadata(keeper)?;
+    let b = fs::symlink_metadata(victim)?;
+    if !a.is_file()
+        || !b.is_file()
+        || a.len() != b.len()
+        || a.dev() != b.dev()
+        || a.ino() == b.ino()
+        || b.nlink() != 1
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
     }
-    Ok(())
+    let keeper_state = Stamp::from_meta(keeper, &a)?;
+    let victim_state = Stamp::from_meta(victim, &b)?;
+    let stage = crate::file_ops::Stage::new(victim)?;
+    let tmp = stage.0.join("clone");
+    let source = CString::new(keeper.as_os_str().as_bytes())?;
+    let original = CString::new(victim.as_os_str().as_bytes())?;
+    let dest = CString::new(tmp.as_os_str().as_bytes())?;
+    // SAFETY: all three strings are live and nul terminated. The destination
+    // is a new leaf owned by stage. Keep the victim's metadata, including ACLs.
+    if unsafe {
+        libc::clonefile(
+            source.as_ptr(),
+            dest.as_ptr(),
+            0x0001, /* CLONE_NOFOLLOW */
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    if !files_equal_streaming(&tmp, victim)? {
+        return Err(std::io::Error::other("duplicate contents changed"));
+    }
+    if unsafe {
+        libc::copyfile(
+            original.as_ptr(),
+            dest.as_ptr(),
+            std::ptr::null_mut(),
+            libc::COPYFILE_METADATA | libc::COPYFILE_NOFOLLOW,
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    keeper_state.check(keeper)?;
+    victim_state.check(victim)?;
+    fs::rename(tmp, victim)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -888,24 +920,6 @@ pub fn file_content_hash(
         c.put_full(path, size, mtime_unix, &hash);
     }
     Some(hash)
-}
-
-/// BLAKE3 hex of the entire file, read in chunks so we never hold a huge
-/// file fully in memory. `None` on read error.
-fn full_hash(path: &Path) -> Option<String> {
-    let mut file = fs::File::open(path).ok()?;
-    let mut hasher = blake3::Hasher::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        match file.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                hasher.update(&buf[..n]);
-            }
-            Err(_) => return None,
-        }
-    }
-    Some(hasher.finalize().to_hex().to_string())
 }
 
 /// The sub-second part of `meta`'s mtime. A filesystem that keeps whole
@@ -1189,6 +1203,24 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn failed_clone_preserves_the_original() {
+        let root = std::env::temp_dir().join(format!("ferail-clone-test-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let keeper = root.join("a");
+        let victim = root.join("b");
+        fs::write(&victim, b"good").unwrap();
+        assert!(clone_dedup(&keeper, &victim).is_err());
+        fs::write(&keeper, b"diff").unwrap();
+        assert!(clone_dedup(&keeper, &victim).is_err());
+        assert_eq!(fs::read(&victim).unwrap(), b"good");
+        fs::write(&keeper, b"good").unwrap();
+        clone_dedup(&keeper, &victim).unwrap();
+        assert_eq!(fs::read(&victim).unwrap(), b"good");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn unique_sizes_are_dropped_without_hashing() {
         let fx = fixture();
         fx.write("a.bin", b"short");
@@ -1349,13 +1381,37 @@ mod tests {
         fs::hard_link(&a, &link).unwrap();
         let id = |raw: u64| NodeId::from_raw((1 << 62) | raw).unwrap();
         let files = vec![
-            KnownFile { node: id(1), path: a, size: 5000 },
-            KnownFile { node: id(2), path: b, size: 5000 },
-            KnownFile { node: id(3), path: c, size: 5000 },
-            KnownFile { node: id(4), path: d, size: 4000 },
-            KnownFile { node: id(5), path: link, size: 5000 },
+            KnownFile {
+                node: id(1),
+                path: a,
+                size: 5000,
+            },
+            KnownFile {
+                node: id(2),
+                path: b,
+                size: 5000,
+            },
+            KnownFile {
+                node: id(3),
+                path: c,
+                size: 5000,
+            },
+            KnownFile {
+                node: id(4),
+                path: d,
+                size: 4000,
+            },
+            KnownFile {
+                node: id(5),
+                path: link,
+                size: 5000,
+            },
             // An opaque package directory reaches the funnel as a "file".
-            KnownFile { node: id(6), path: fx.root.join("a"), size: 5000 },
+            KnownFile {
+                node: id(6),
+                path: fx.root.join("a"),
+                size: 5000,
+            },
         ];
         let cancel = AtomicBool::new(false);
         let mut facts = Vec::new();
@@ -1369,7 +1425,13 @@ mod tests {
             |_| {},
         );
         assert_eq!(facts.len(), 1);
-        let DupeFact::Group { members, distinct_occupants, bytes_each, .. } = &facts[0] else {
+        let DupeFact::Group {
+            members,
+            distinct_occupants,
+            bytes_each,
+            ..
+        } = &facts[0]
+        else {
             panic!("exact group expected")
         };
         assert_eq!(*bytes_each, 5000);
@@ -1385,8 +1447,16 @@ mod tests {
         let mut cancelled = Vec::new();
         find_duplicates_among(
             vec![
-                KnownFile { node: id(1), path: fx.root.join("a/one.bin"), size: 5000 },
-                KnownFile { node: id(2), path: fx.root.join("b/two.bin"), size: 5000 },
+                KnownFile {
+                    node: id(1),
+                    path: fx.root.join("a/one.bin"),
+                    size: 5000,
+                },
+                KnownFile {
+                    node: id(2),
+                    path: fx.root.join("b/two.bin"),
+                    size: 5000,
+                },
             ],
             &DupeOpts::default(),
             None,

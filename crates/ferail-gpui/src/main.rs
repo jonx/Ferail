@@ -15,6 +15,13 @@ use ferail_fs_native::{
 use ferail_gpui::screenshot;
 
 fn main() -> Result<()> {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--file-clipboard-helper")
+    {
+        return Ok(ferail_gpui::file_clipboard::run_helper()?);
+    }
     #[cfg(target_os = "aros")]
     let _clipboard_session = ferail_gpui::platform_shell::FileClipboardSession::default();
     // Disposable Windows hang-dump broker. This must be the very first

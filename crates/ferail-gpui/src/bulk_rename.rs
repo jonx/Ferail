@@ -450,10 +450,7 @@ pub(crate) fn run_renames(
         #[cfg(not(target_os = "aros"))]
         let temporary = Ok(cur_src[i].with_file_name(&temporary_leaf));
         let parked_move = temporary.and_then(|tmp| {
-            #[cfg(target_os = "aros")]
             let result = ferail_fs_native::rename::rename_no_replace(&cur_src[i], &tmp);
-            #[cfg(not(target_os = "aros"))]
-            let result = std::fs::rename(&cur_src[i], &tmp);
             result.map(|()| tmp)
         });
         match parked_move {
@@ -487,64 +484,20 @@ fn rename_path_key(path: &Path) -> Vec<u8> {
     path.to_string_lossy().to_lowercase().into_bytes()
 }
 
-/// `std::fs::rename` clobbers an existing destination on Unix: guard
-/// against it, except when the "existing" destination *is* the source
-/// (case-only rename on a case-insensitive filesystem). Same
-/// don't-overwrite contract as `UndoOp::MoveBack`.
+/// Let the filesystem arbitrate collisions, including case-only renames.
 fn rename_guarded(old: &Path, new: &Path) -> Result<(), String> {
-    #[cfg(target_os = "aros")]
-    {
-        return ferail_fs_native::rename::rename_no_replace(old, new)
-            .map_err(|error| format!("{}: {error}", leaf_str(old)));
-    }
-    #[cfg(not(target_os = "aros"))]
-    {
-    if let Ok(new_meta) = new.symlink_metadata() {
-        let same = old
-            .symlink_metadata()
-            .ok()
-            .map(|old_meta| same_entry(&old_meta, &new_meta, old, new))
-            .unwrap_or(false);
-        if !same {
-            return Err(tr!(
+    ferail_fs_native::rename::rename_no_replace(old, new).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            tr!(
                 "{old} \u{2192} {new}: an item with that name already exists",
                 old = leaf_str(old),
                 new = leaf_str(new)
             )
-            .to_string());
+            .to_string()
+        } else {
+            format!("{}: {e}", leaf_str(old))
         }
-    }
-    std::fs::rename(old, new).map_err(|e| format!("{}: {e}", leaf_str(old)))
-    }
-}
-
-/// Same directory entry? (dev, ino) on Unix; leaf-case comparison on
-/// Windows (NTFS is case-insensitive by default and has no cheap inode
-/// equivalent here).
-fn same_entry(
-    old_meta: &std::fs::Metadata,
-    new_meta: &std::fs::Metadata,
-    old: &Path,
-    new: &Path,
-) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        let _ = (old, new);
-        old_meta.dev() == new_meta.dev() && old_meta.ino() == new_meta.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (old_meta, new_meta);
-        old.parent() == new.parent()
-            && old
-                .file_name()
-                .zip(new.file_name())
-                .map(|(a, b)| {
-                    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
-                })
-                .unwrap_or(false)
-    }
+    })
 }
 
 fn leaf_str(p: &Path) -> String {

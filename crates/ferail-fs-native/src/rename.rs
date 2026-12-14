@@ -200,7 +200,28 @@ fn rename_native(source: &Path, target: &Path) -> std::io::Result<()> {
     }
 }
 
-#[cfg(not(any(target_os = "aros", target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn rename_native(source: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::MoveFileW;
+    let wide = |p: &Path| -> std::io::Result<Vec<u16>> {
+        let mut v: Vec<_> = p.as_os_str().encode_wide().collect();
+        if v.contains(&0) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        v.push(0);
+        Ok(v)
+    };
+    let from = wide(source)?;
+    let to = wide(target)?;
+    // SAFETY: both nul-terminated buffers live through MoveFileW. Unlike
+    // std::fs::rename this operation never requests destination replacement.
+    unsafe { MoveFileW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr())) }
+        .map_err(|_| std::io::Error::last_os_error())
+}
+
+#[cfg(not(any(windows, target_os = "aros", target_os = "macos", target_os = "linux")))]
 fn rename_native(_source: &Path, _target: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -234,6 +255,24 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn case_only_rename() {
+        let fixture = Fixture::new();
+        let lower = fixture.0.join("readme");
+        let upper = fixture.0.join("README");
+        fs::write(&lower, b"contents").unwrap();
+        rename_no_replace(&lower, &upper).unwrap();
+        assert_eq!(
+            fs::read_dir(&fixture.0)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path(),
+            upper
+        );
     }
 
     #[test]
@@ -452,12 +491,31 @@ mod tests {
 
     #[test]
     #[cfg(debug_assertions)]
-    fn blocking_rename_refuses_the_marked_ui_thread() {
+    fn blocking_operations_refuse_the_marked_ui_thread() {
         ferail_core::path_guard::mark_ui_thread();
         assert!(ferail_core::path_guard::is_ui_thread());
         assert!(std::panic::catch_unwind(|| {
             let _ = rename_no_replace(Path::new("no disk lookup"), Path::new("no mutation"));
         })
+        .is_err());
+        // The marker is process-wide. Exercise the other entry points
+        // here so separate test threads cannot race to claim it.
+        assert!(std::panic::catch_unwind(|| crate::file_ops::plan_transfer(
+            &[],
+            Path::new("."),
+            &crate::file_ops::TransferProgress::new(),
+            &std::sync::atomic::AtomicBool::new(false)
+        ))
+        .is_err());
+        assert!(std::panic::catch_unwind(|| crate::NativeFs::new().find_duplicates(
+            Path::new("no disk lookup"),
+            &crate::DupeOpts::default(),
+            None,
+            1,
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+            |_| {}
+        ))
         .is_err());
         // The pure constructor remains safe on the foreground thread.
         assert_eq!(

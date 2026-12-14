@@ -380,6 +380,7 @@ pub fn verify_manifest(
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(VerifyProgress),
 ) -> VerifyReport {
+    ferail_core::path_guard::assert_off_ui_thread("verify");
     if cancel.load(Ordering::Relaxed) {
         return VerifyReport {
             outcomes: Vec::new(),
@@ -521,6 +522,7 @@ pub fn generate_manifest(
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(VerifyProgress),
 ) -> io::Result<GenerateReport> {
+    ferail_core::path_guard::assert_off_ui_thread("generate_manifest");
     if output.exists() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,

@@ -283,6 +283,7 @@ pub struct MetadataDb {
     /// Whether the session tables shadow the on-disk ones. See
     /// [`Self::set_ephemeral`].
     ephemeral: std::cell::Cell<bool>,
+    privacy_epoch: Option<(&'static std::sync::atomic::AtomicU64, Option<u64>)>,
 }
 
 /// The tables that describe what the user browsed, as opposed to what
@@ -442,6 +443,7 @@ impl MetadataDb {
             conn,
             exclusions: Exclusions::default(),
             ephemeral: std::cell::Cell::new(false),
+            privacy_epoch: None,
         }
     }
 
@@ -485,8 +487,30 @@ impl MetadataDb {
         self.exclusions = exclusions;
     }
 
+    /// Pause browsing writes as soon as a new policy is requested, even
+    /// for workers already holding a reference to this connection.
+    pub fn configure_privacy(
+        &mut self,
+        current: &'static std::sync::atomic::AtomicU64,
+        epoch: u64,
+        ephemeral: bool,
+        exclusions: Exclusions,
+    ) -> Result<()> {
+        self.privacy_epoch = Some((current, None));
+        self.set_exclusions(exclusions);
+        self.set_ephemeral(ephemeral)?;
+        self.privacy_epoch = Some((current, Some(epoch)));
+        Ok(())
+    }
+
+    fn paused(&self) -> bool {
+        self.privacy_epoch.is_some_and(|(current, epoch)| {
+            Some(current.load(std::sync::atomic::Ordering::Acquire)) != epoch
+        })
+    }
+
     fn excluded(&self, path: &str) -> bool {
-        !self.exclusions.is_empty() && self.exclusions.covers(Path::new(path))
+        self.paused() || (!self.exclusions.is_empty() && self.exclusions.covers(Path::new(path)))
     }
 
     /// Whether `path` lies under a location nothing is recorded for, where
@@ -775,7 +799,7 @@ impl MetadataDb {
     /// must never fail the deletion the user actually asked for, so callers
     /// log and continue.
     pub fn record_put_back(&self, trashed: &Path, original: &Path) -> Result<()> {
-        if !self.exclusions.is_empty() && self.exclusions.covers(original) {
+        if self.paused() || self.exclusions.covers(original) {
             return Ok(());
         }
         let now = std::time::SystemTime::now()
@@ -836,6 +860,9 @@ impl MetadataDb {
 
     /// Replace the entire folder_usage table with `entries`.
     pub fn save_ant_trail(&self, entries: &[AntTrailEntry]) -> Result<()> {
+        if self.paused() {
+            return Ok(());
+        }
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
         let result = (|| -> Result<()> {
             self.conn.execute("DELETE FROM folder_usage", [])?;
@@ -844,6 +871,9 @@ impl MetadataDb {
                  VALUES (?1, ?2, ?3)",
             )?;
             for e in entries {
+                if self.excluded(&e.folder_path) {
+                    continue;
+                }
                 stmt.execute(params![e.folder_path, e.hits, e.last_access_unix])?;
             }
             Ok(())
@@ -998,6 +1028,9 @@ impl MetadataDb {
         mtime_nanos: Option<u32>,
     ) -> Result<()> {
         debug_assert!(rec.full_hash.is_some());
+        if self.excluded(&rec.path) {
+            return Ok(());
+        }
         self.upsert_file(rec)?;
         self.conn.execute(
             "UPDATE files SET hash_mtime_nanos = ?2 WHERE path = ?1",
@@ -2409,6 +2442,24 @@ mod tests {
             file_count: 0,
             dir_count: 0,
         }
+    }
+
+    #[test]
+    fn pending_or_failed_privacy_change_blocks_writes() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static EPOCH: AtomicU64 = AtomicU64::new(1);
+        let mut db = MetadataDb::in_memory().unwrap();
+        db.configure_privacy(&EPOCH, 1, false, Default::default())
+            .unwrap();
+        EPOCH.store(3, Ordering::Release);
+        db.record_folder_visit("/pending", 1).unwrap();
+        db.conn.pragma_update(None, "query_only", true).unwrap();
+        assert!(db
+            .configure_privacy(&EPOCH, 3, true, Default::default())
+            .is_err());
+        db.conn.pragma_update(None, "query_only", false).unwrap();
+        db.record_folder_visit("/after", 2).unwrap();
+        assert!(db.load_recent_folders(8).unwrap().is_empty());
     }
 
     #[test]

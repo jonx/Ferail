@@ -12,7 +12,7 @@ publish = false
 ferail-core.workspace = true
 # compress_paths writes `.zip` archives: pure Rust, platform-neutral, the same
 # implementation the Linux and Windows shells carry.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
 cc = "1"

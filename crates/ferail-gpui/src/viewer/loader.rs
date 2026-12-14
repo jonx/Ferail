@@ -83,6 +83,7 @@ pub struct ViewerCache {
     order: Vec<PathBuf>,
     budget: usize,
     used: usize,
+    current: Option<PathBuf>,
 }
 
 impl Default for ViewerCache {
@@ -98,6 +99,7 @@ impl ViewerCache {
             order: Vec::new(),
             budget,
             used: 0,
+            current: None,
         }
     }
 
@@ -125,6 +127,10 @@ impl ViewerCache {
     /// neighbours without intending to keep them hot.
     pub fn peek(&self, path: &Path) -> Option<&FrameState> {
         self.by_path.get(path)
+    }
+
+    pub fn protect(&mut self, path: PathBuf) {
+        self.current = Some(path);
     }
 
     pub fn insert(&mut self, path: PathBuf, state: FrameState) {
@@ -158,10 +164,10 @@ impl ViewerCache {
     /// panorama must still display).
     fn evict_over_budget(&mut self, just_inserted: &Path) {
         let mut idx = 0;
-        while self.used > self.budget && idx < self.order.len() {
+        while (self.used > self.budget || self.order.len() > 256) && idx < self.order.len() {
             let candidate = self.order[idx].clone();
-            let evictable = candidate != *just_inserted
-                && matches!(self.by_path.get(&candidate), Some(FrameState::Loaded(_)));
+            let evictable = candidate != self.current.as_deref().unwrap_or(just_inserted)
+                && !matches!(self.by_path.get(&candidate), Some(FrameState::Pending));
             if evictable {
                 self.remove(&candidate);
                 // `remove` shifted `order`; re-check the same index.
@@ -177,10 +183,8 @@ impl ViewerCache {
 /// Returns RGBA bytes + dimensions (channel swap to BGRA happens in
 /// [`build_frame`], same split as `preview::build_render_image`).
 pub fn decode_full_res(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
-    if let Some(frame) = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| decode_raster(&bytes))
-    {
+    ferail_core::path_guard::assert_off_ui_thread("viewer::decode_full_res");
+    if let Some(frame) = crate::video_poster::decode_image(path).and_then(resize_raster) {
         return Some(frame);
     }
     // AROS: videos go through C:FFThumb (native ffmpeg), same frame the
@@ -204,8 +208,14 @@ pub fn decode_full_res(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
 /// Decode any raster format the `image` crate is built with, capping
 /// the longest edge at [`MAX_EDGE_PX`]. `None` for formats it can't
 /// parse (HEIC, PDF, …): the caller falls back to Quick Look.
+#[cfg(test)]
 fn decode_raster(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
-    let decoded = image::load_from_memory(bytes).ok()?;
+    resize_raster(crate::video_poster::decode_stream(std::io::Cursor::new(
+        bytes,
+    ))?)
+}
+
+fn resize_raster(decoded: image::DynamicImage) -> Option<(Vec<u8>, u32, u32)> {
     let (w, h) = (decoded.width(), decoded.height());
     let longest = w.max(h);
     let decoded = if longest > MAX_EDGE_PX {
@@ -260,6 +270,20 @@ mod tests {
         assert!(c.peek(Path::new("b")).is_some());
         assert!(c.peek(Path::new("c")).is_some());
         assert_eq!(c.used_bytes(), 80);
+    }
+
+    #[test]
+    fn neighbor_cannot_evict_displayed_frame() {
+        let mut c = ViewerCache::new(384);
+        c.protect("active".into());
+        c.insert("active".into(), loaded_sized(256));
+        c.insert("next".into(), loaded_sized(256));
+        assert!(c.peek(Path::new("next")).is_none());
+        for i in 0..500 {
+            c.insert(i.to_string().into(), FrameState::Failed);
+        }
+        assert!(c.peek(Path::new("active")).is_some());
+        assert!(c.order.len() <= 256);
     }
 
     #[test]

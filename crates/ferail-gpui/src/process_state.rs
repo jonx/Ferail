@@ -197,6 +197,7 @@ pub struct ProcessState {
     /// (rare; sandboxed CI). The poller task in `WindowShell::new`
     /// drains its channel on a foreground-executor timer.
     pub watcher: Rc<RefCell<Option<FsWatcher>>>,
+    pub watcher_polling: Cell<bool>,
 
     /// Git status per repository root, shared by every tab and window
     /// (docs/features/GIT_STATUS.md). In-memory only.
@@ -416,6 +417,7 @@ impl ProcessState {
             next_asset_scope: Cell::new(1),
             tasks: Rc::new(RefCell::new(TaskRegistry::new())),
             watcher,
+            watcher_polling: Cell::new(false),
             git: RefCell::new(Default::default()),
             favorites: RefCell::new(Some(favorites)),
             undo_stack: RefCell::new(VecDeque::new()),

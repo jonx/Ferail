@@ -6,6 +6,7 @@
 //! built via `Shell::build_locations_menu` in `shell.rs`). Section-
 //! header collapse persists through `MetadataDb::favorites_section_collapsed`.
 
+use crate::file_list::FileDragTarget as _;
 use crate::multi_table::context_menu::FittedContextMenuExt as _;
 use crate::text::{IconScale as _, TextScale as _};
 use std::cell::RefCell;
@@ -343,8 +344,8 @@ impl SidebarItem for FavoritesSection {
                 .text_scale_xs()
                 .text_color(theme.muted_foreground.opacity(0.85))
                 .child(tr!("Drag folders here for quick access."))
-                .drag_over::<ExternalPaths>(move |style, _payload, _window, _cx| style.bg(accent))
-                .on_drop(move |paths: &ExternalPaths, _window, cx| {
+                .files_drag_over(move |style, _payload, _window, _cx| style.bg(accent))
+                .on_files_drop(move |paths: &ExternalPaths, _window, cx| {
                     add_dropped_folders(paths, f64::NEG_INFINITY, f64::INFINITY, &shell, cx);
                 })
                 .into_any_element()
@@ -612,8 +613,8 @@ fn render_favorite_row(
         let shell_for_native_drop = shell.clone();
         let native_archive_dest = dest.clone();
         row = row
-            .drag_over::<ExternalPaths>(move |style, _payload, _window, _cx| style.bg(drop_accent))
-            .on_drop(move |paths: &ExternalPaths, window, cx| {
+            .files_drag_over(move |style, _payload, _window, _cx| style.bg(drop_accent))
+            .on_files_drop(move |paths: &ExternalPaths, window, cx| {
                 let Some(s) = shell_for_drop.upgrade() else {
                     return;
                 };
@@ -641,7 +642,7 @@ fn render_favorite_row(
                     };
                     let dest = archive_dest.clone();
                     let archive = drag.archive.clone();
-                    let entries = drag.entries.clone();
+                    let entries = drag.entries.to_vec();
                     let password = drag.password.clone();
                     s.update(cx, |shell, cx| {
                         shell.extract_archive_entries_into(
@@ -670,7 +671,7 @@ fn render_favorite_row(
                 shell.update(cx, |this, cx| {
                     this.extract_archive_entries_into(
                         drag.archive,
-                        drag.entries,
+                        drag.entries.to_vec(),
                         dest,
                         drag.password,
                         window,
@@ -896,7 +897,7 @@ fn render_drop_gap(
             // 2-DIP accent line centered in the 6-DIP strip.
             style.border_t_2().border_color(accent)
         })
-        .drag_over::<ExternalPaths>(move |style, _payload, _window, _cx| {
+        .files_drag_over(move |style, _payload, _window, _cx| {
             style.border_t_2().border_color(accent)
         })
         .on_drop({
@@ -912,7 +913,7 @@ fn render_drop_gap(
                 }
             }
         })
-        .on_drop({
+        .on_files_drop({
             let shell = shell_for_external.clone();
             move |paths: &ExternalPaths, _window, cx| {
                 add_dropped_folders(paths, before, after, &shell, cx);

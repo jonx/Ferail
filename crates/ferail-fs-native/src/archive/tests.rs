@@ -690,6 +690,44 @@ fn zip_create_round_trips_through_extract() {
 }
 
 #[test]
+fn encrypted_zip_zero_length_and_read_limit() {
+    let dir = TempDir::new("aes-empty");
+    let empty = dir.path().join("empty");
+    let text = dir.path().join("text");
+    fs::write(&empty, b"").unwrap();
+    fs::write(&text, b"hello").unwrap();
+    let arc = TempFile::new("limited.zip");
+    let (progress, cancel) = rig();
+    let password = Some("secret");
+    create_archive(
+        Format::Zip,
+        &[&empty, &text],
+        arc.path(),
+        CreateOptions {
+            password,
+            ..Default::default()
+        },
+        &progress,
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(
+        super::zip_codec::read_entry_bytes(arc.path(), "empty", password, 1).unwrap(),
+        Some(Vec::new())
+    );
+    assert_eq!(
+        super::zip_codec::read_entry_bytes(arc.path(), "text", password, 5).unwrap(),
+        Some(b"hello".to_vec())
+    );
+    assert_ne!(
+        super::zip_codec::read_entry_bytes(arc.path(), "text", password, 2)
+            .ok()
+            .flatten(),
+        Some(b"hello".to_vec())
+    );
+}
+
+#[test]
 fn zip_password_round_trip_requires_password_to_extract() {
     let src = TempDir::new("src-pw");
     make_tree(src.path());
@@ -856,9 +894,9 @@ fn sevenz_create_round_trips_through_extract() {
 #[test]
 fn sevenz_symlink_metadata_is_never_materialized() {
     let arc = TempFile::new("links.7z");
-    let mut writer = sevenz_rust::SevenZWriter::create(arc.path()).unwrap();
+    let mut writer = sevenz_rust::ArchiveWriter::create(arc.path()).unwrap();
 
-    let mut link = sevenz_rust::SevenZArchiveEntry::new();
+    let mut link = sevenz_rust::ArchiveEntry::new();
     link.name = "redirect".into();
     link.has_windows_attributes = true;
     link.windows_attributes = 0o120777 << 16;
@@ -866,7 +904,7 @@ fn sevenz_symlink_metadata_is_never_materialized() {
         .push_archive_entry(link, Some(std::io::Cursor::new(b"../outside")))
         .unwrap();
 
-    let mut safe = sevenz_rust::SevenZArchiveEntry::new();
+    let mut safe = sevenz_rust::ArchiveEntry::new();
     safe.name = "safe.txt".into();
     writer
         .push_archive_entry(safe, Some(std::io::Cursor::new(b"ok")))

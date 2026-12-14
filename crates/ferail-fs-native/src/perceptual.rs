@@ -5,8 +5,8 @@
 //! 64-bit hashes, a few scalar facts, and a small RGBA thumbnail before the
 //! source pixels are dropped.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView as _, ImageDecoder as _, ImageReader};
@@ -128,6 +128,7 @@ pub fn signature_path(path: &Path) -> Result<PerceptualSignature, &'static str> 
 }
 
 fn decode_oriented(path: &Path) -> Result<DynamicImage, &'static str> {
+    ferail_core::path_guard::assert_off_ui_thread("perceptual::decode_oriented");
     let mut reader = ImageReader::open(path).map_err(|_| "open failed")?;
     reader = reader
         .with_guessed_format()
@@ -154,14 +155,22 @@ fn decode_oriented(path: &Path) -> Result<DynamicImage, &'static str> {
 
 pub fn index_image(image: &DynamicImage, thumbnail_px: u32) -> IndexedImage {
     let signature = signature(image);
-    let thumb = image.thumbnail(thumbnail_px, thumbnail_px).to_rgba8();
     IndexedImage {
         signature,
-        thumbnail: PerceptualThumbnail {
-            width: thumb.width(),
-            height: thumb.height(),
-            rgba: thumb.into_raw(),
-        },
+        thumbnail: thumbnail(image, thumbnail_px),
+    }
+}
+
+pub(crate) fn thumbnail_path(path: &Path, px: u32) -> Result<PerceptualThumbnail, &'static str> {
+    Ok(thumbnail(&decode_oriented(path)?, px))
+}
+
+fn thumbnail(image: &DynamicImage, px: u32) -> PerceptualThumbnail {
+    let thumb = image.thumbnail(px, px).to_rgba8();
+    PerceptualThumbnail {
+        width: thumb.width(),
+        height: thumb.height(),
+        rgba: thumb.into_raw(),
     }
 }
 
@@ -325,42 +334,54 @@ pub fn similarity_pairs_with(
     signatures: &[PerceptualSignature],
     criteria: SimilarityCriteria,
 ) -> Vec<SimilarityPair> {
-    let criteria = criteria.clamped();
-    let mut buckets: HashMap<(u8, u8), Vec<usize>> = HashMap::new();
-    for (index, signature) in signatures.iter().enumerate() {
-        for band in 0..8u8 {
-            let value = ((signature.dhash >> (u32::from(band) * 8)) & 0xff) as u8;
-            buckets.entry((band, value)).or_default().push(index);
+    let mut pairs = Vec::new();
+    visit_pairs(signatures, criteria, &AtomicBool::new(false), |a, b| {
+        let (dhash_distance, phash_distance) = hash_distances(signatures[a], signatures[b]);
+        pairs.push(SimilarityPair {
+            a,
+            b,
+            dhash_distance,
+            phash_distance,
+        });
+    });
+    pairs.sort_unstable_by_key(|p| (p.a, p.b));
+    pairs
+}
+
+// Stream edges directly into the component builder. Flat signatures only
+// probe informative buckets, so a folder of solid swatches is linear.
+fn visit_pairs(
+    s: &[PerceptualSignature],
+    criteria: SimilarityCriteria,
+    cancel: &AtomicBool,
+    mut emit: impl FnMut(usize, usize),
+) {
+    let mut buckets = vec![[Vec::<usize>::new(), Vec::new()]; 8 * 256];
+    let mut seen = vec![usize::MAX; s.len()];
+    for (b, &sig) in s.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let flat = usize::from(sig.luma_variance < MIN_LOW_INFORMATION_VARIANCE);
+        for (band, value) in sig.dhash.to_le_bytes().into_iter().enumerate() {
+            let lists = &mut buckets[band * 256 + value as usize];
+            for list in &lists[..2 - flat] {
+                for (i, &a) in list.iter().enumerate() {
+                    if i % 1024 == 0 && cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if seen[a] == b {
+                        continue;
+                    }
+                    seen[a] = b;
+                    if are_similar_with(s[a], sig, criteria) {
+                        emit(a, b);
+                    }
+                }
+            }
+            lists[flat].push(b);
         }
     }
-    let mut candidates = BTreeSet::new();
-    for bucket in buckets.values() {
-        for left in 0..bucket.len() {
-            for right in left + 1..bucket.len() {
-                candidates.insert((
-                    bucket[left].min(bucket[right]),
-                    bucket[left].max(bucket[right]),
-                ));
-            }
-        }
-    }
-    candidates
-        .into_iter()
-        .filter_map(|(a, b)| {
-            let sa = signatures[a];
-            let sb = signatures[b];
-            if !are_similar_with(sa, sb, criteria) {
-                return None;
-            }
-            let (dhash_distance, phash_distance) = hash_distances(sa, sb);
-            Some(SimilarityPair {
-                a,
-                b,
-                dhash_distance,
-                phash_distance,
-            })
-        })
-        .collect()
 }
 
 /// Form connected components, then repeatedly peel a medoid-centred star from
@@ -374,69 +395,132 @@ pub fn similarity_clusters_with(
     signatures: &[PerceptualSignature],
     criteria: SimilarityCriteria,
 ) -> Vec<SimilarityCluster> {
-    let criteria = criteria.clamped();
-    let pairs = similarity_pairs_with(signatures, criteria);
-    let mut adjacency = vec![Vec::<usize>::new(); signatures.len()];
-    for pair in &pairs {
-        adjacency[pair.a].push(pair.b);
-        adjacency[pair.b].push(pair.a);
+    similarity_clusters_cancellable(signatures, criteria, &AtomicBool::new(false))
+}
+
+pub fn similarity_clusters_cancellable(
+    signatures: &[PerceptualSignature],
+    criteria: SimilarityCriteria,
+    cancel: &AtomicBool,
+) -> Vec<SimilarityCluster> {
+    grouped(signatures, criteria, cancel).1
+}
+
+fn root(parent: &mut [usize], mut x: usize) -> usize {
+    while x != parent[x] {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
     }
-    let mut seen = vec![false; signatures.len()];
-    let mut out = Vec::new();
-    for start in 0..signatures.len() {
-        if seen[start] || adjacency[start].is_empty() {
-            continue;
+    x
+}
+
+/// Return all matching indices, including members peeled into singletons.
+/// Re-grouping under stricter thresholds still needs their signatures.
+pub(crate) fn grouped(
+    s: &[PerceptualSignature],
+    criteria: SimilarityCriteria,
+    cancel: &AtomicBool,
+) -> (Vec<usize>, Vec<SimilarityCluster>) {
+    let mut parent: Vec<_> = (0..s.len()).collect();
+    visit_pairs(s, criteria, cancel, |a, b| {
+        let a = root(&mut parent, a);
+        let b = root(&mut parent, b);
+        parent[a.max(b)] = a.min(b);
+    });
+    if cancel.load(Ordering::Relaxed) {
+        return Default::default();
+    }
+    let mut components = vec![Vec::new(); s.len()];
+    for i in 0..s.len() {
+        let r = root(&mut parent, i);
+        if r != i {
+            if components[r].is_empty() {
+                components[r].push(r);
+            }
+            components[r].push(i);
         }
-        let mut queue = VecDeque::from([start]);
-        let mut component = Vec::new();
-        seen[start] = true;
-        while let Some(index) = queue.pop_front() {
-            component.push(index);
-            for &next in &adjacency[index] {
-                if !seen[next] {
-                    seen[next] = true;
-                    queue.push_back(next);
+    }
+    let active = parent
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &r)| (!components[r].is_empty()).then_some(i))
+        .collect();
+    let mut out = Vec::new();
+    for mut remaining in components {
+        while remaining.len() >= 2 {
+            if cancel.load(Ordering::Relaxed) {
+                return Default::default();
+            }
+            // Sum Hamming distances by bit counts. Preserve the smallest
+            // original index as tie breaker, without an all-pairs pass.
+            let bits = |i: usize| (u128::from(s[i].dhash) << 64) | u128::from(s[i].phash);
+            let mut ones = [0usize; 128];
+            for &i in &remaining {
+                let x = bits(i);
+                for (bit, n) in ones.iter_mut().enumerate() {
+                    *n += ((x >> bit) & 1) as usize;
                 }
             }
-        }
-        let mut remaining: BTreeSet<usize> = component.into_iter().collect();
-        while remaining.len() >= 2 {
             let medoid = *remaining
                 .iter()
-                .min_by_key(|&&candidate| {
-                    remaining
-                        .iter()
-                        .map(|&other| {
-                            let (d, p) = hash_distances(signatures[candidate], signatures[other]);
-                            u64::from(d) + u64::from(p)
+                .min_by_key(|&&i| {
+                    let x = bits(i);
+                    ones.iter()
+                        .enumerate()
+                        .map(|(bit, &n)| {
+                            if (x >> bit) & 1 == 0 {
+                                n
+                            } else {
+                                remaining.len() - n
+                            }
                         })
-                        .sum::<u64>()
+                        .sum::<usize>()
                 })
-                .expect("remaining is non-empty");
-            let members: Vec<usize> = remaining
-                .iter()
-                .copied()
-                .filter(|&index| {
-                    index == medoid
-                        || are_similar_with(signatures[medoid], signatures[index], criteria)
-                })
-                .collect();
-            if members.len() < 2 {
-                remaining.remove(&medoid);
-                continue;
+                .unwrap();
+            let mut members = Vec::new();
+            remaining.retain(|&i| {
+                if i == medoid || are_similar_with(s[medoid], s[i], criteria) {
+                    members.push(i);
+                    false
+                } else {
+                    true
+                }
+            });
+            if members.len() >= 2 {
+                out.push(SimilarityCluster { medoid, members });
             }
-            for member in &members {
-                remaining.remove(member);
-            }
-            out.push(SimilarityCluster { medoid, members });
         }
     }
-    out
+    (active, out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_flat_index_and_mixed_variance() {
+        let flat = PerceptualSignature {
+            dhash: 0,
+            phash: 0,
+            mean_rgb: [0; 3],
+            luma_variance: 0,
+            width: 64,
+            height: 64,
+        };
+        let rich = PerceptualSignature {
+            luma_variance: 100,
+            ..flat
+        };
+        assert!(similarity_pairs(&vec![flat; 20000]).is_empty());
+        assert_eq!(similarity_pairs(&[flat, rich, flat]).len(), 2);
+        assert!(similarity_clusters_cancellable(
+            &[rich; 100],
+            SimilarityCriteria::default(),
+            &AtomicBool::new(true)
+        )
+        .is_empty());
+    }
     use image::{ImageBuffer, Rgba};
 
     fn synthetic(width: u32, height: u32, phase: u8) -> DynamicImage {

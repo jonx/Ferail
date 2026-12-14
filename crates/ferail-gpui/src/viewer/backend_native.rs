@@ -42,24 +42,6 @@ pub fn default_mpv_path() -> &'static str {
     }
 }
 
-/// Select the active video provider. `hint` is `Some(path)` when the user
-/// picked the mpv provider in Settings → Plugins (resolved once by the viewer,
-/// so no settings I/O happens on a hot path). In a build with the `mpv`
-/// feature this returns the mpv backend when libmpv loads; otherwise (or on
-/// any failure) it falls back to the native player.
-pub fn video_backend(hint: Option<&Path>) -> Box<dyn VideoBackend> {
-    #[cfg(feature = "mpv")]
-    if let Some(path) = hint {
-        if let Some(b) = ferail_video_mpv::backend(path) {
-            return b;
-        }
-        // Selected but unavailable → fall through to the native player.
-    }
-    #[cfg(not(feature = "mpv"))]
-    let _ = hint;
-    Box::new(NativeBackend)
-}
-
 /// Provider that wraps the platform-native windowless player.
 pub struct NativeBackend;
 

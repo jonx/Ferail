@@ -307,7 +307,7 @@ pub fn start(
                         // keep the order truthful as values arrive
                         // (Finder does the same).
                         if let Some((SortColumn::Size, asc)) = delegate.current_sort {
-                            delegate.apply_sort(SortColumn::Size, asc);
+                            delegate.request_sort(Some((SortColumn::Size, asc)), cx);
                         }
                         if visible {
                             state.refresh(cx);

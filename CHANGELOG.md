@@ -8,6 +8,23 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+## 0.8.2 - 2026-12-15
+
+- **Safer file operations.** Replace prepares the new item before retiring the
+  old one. Cross-volume moves check the source tree again before cleanup.
+  Renames refuse occupied destinations and Undo checks copied items for changes.
+- **Editor recovery.** Text and image saves sync a private recovery copy
+  before rewriting the open original. APFS deduplication checks the actual
+  clone against the target before replacement.
+- **Privacy.** Exclusions apply to saved tabs and the last folder immediately.
+  Names with line breaks or trailing spaces survive a restart. Leaving Similar
+  Images releases its index and cancels pending regrouping.
+- **Large folders and media.** Faster conflict checks, background column sorts
+  for large lists, shared drag selections and bounded file event queues.
+  The viewer protects the displayed image, limits queued work and runs the
+  optional mpv player on a dedicated thread.
+- **Archives and metadata.** Updated ZIP, 7z, SQLite and network dependencies.
+
 ## 0.8.1 - 2026-11-20
 
 - **Verify Integrity reports an edited file as modified.** Browsing a folder
