@@ -43,8 +43,8 @@ dependency on 2026-09-15 (zed#64237). The `gpui-pre` crates.io snapshots Ferail
 builds against carry the Apache-2.0 crates (`gpui-pre-ztracing`,
 `gpui-pre-ztracing-macro`, `gpui-pre-zlog`), and the stub is gone.
 
-`cargo deny check licenses` (configuration in `deny.toml`, with an empty
-exception list) is what catches a copyleft crate reappearing after a bump.
+`cargo deny check licenses` catches a copyleft crate reappearing after a bump.
+The only license exceptions in `deny.toml` cover two pinned certificate bundles.
 Audit the resolved graph, not the lockfile alone: a lockfile generated with the
 AROS `[patch]` entries active once hid a GPL edge that a normal clone pulled
 back in.
@@ -53,9 +53,8 @@ back in.
 
 Three crates are vendored under `vendor/` unmodified except for additive
 `target_os = "aros"` arms, and patched in from the workspace `Cargo.toml`.
-AROS is not `unix`, `windows` or `wasm32`, and each of these matches
-exhaustively over exactly those, so upstream does not merely lose a feature on
-AROS: it fails to compile.
+The AROS SDK uses the Unix target family. These crates need additional
+platform handling to compile with the native AROS SDK.
 
 | Crate | Upstream version | Licence | Delta |
 |---|---|---|---|

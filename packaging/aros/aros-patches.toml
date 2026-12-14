@@ -69,7 +69,7 @@ ctor = { path = "../../aros-project/crate-store/ctor-1.0.12" }
 inventory = { path = "../../aros-project/crate-store/inventory-0.3.24" }
 # SQLite (bundled by rusqlite): its unix VFS takes an AROS device or assign
 # path as absolute instead of prefixing the current directory to it.
-libsqlite3-sys = { path = "../../aros-project/crate-store/libsqlite3-sys-0.28.0" }
+libsqlite3-sys = { path = "../../aros-project/crate-store/libsqlite3-sys-0.39.1" }
 # The native SDK's system services: rustix and errno on the AROS C library,
 # mio's readiness on the native poll, tempfile without unlink-while-open (an
 # open AROS file cannot be deleted; its owner closes every handle first), and

@@ -14,6 +14,7 @@ the graph are two incompatible GPUIs.
 - Migrate ZIP processing to zip 9.9.0, including the AES reader and
   checked entry names. Switch 7z handling to sevenz-rust2 0.28.0.
 - Update rusqlite to 0.41.1 and bundled libsqlite3-sys to 0.39.1.
+  Reapply the AROS VFS changes to the same pinned SQLite source.
 - Refresh the locked TLS, HTTP, JSON, URL and crossbeam dependencies.
   The two 1.0.12 root certificate bundles have a version-specific license
   allowance and ship their license in THIRD-PARTY-NOTICES.md.

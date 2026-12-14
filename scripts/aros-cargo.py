@@ -9,12 +9,40 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
+import tempfile
 import tomllib
 
 
 def digest(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def sqlite_source(repo, project):
+    """Apply the SDK's two VFS fixes until its store ships this SQLite."""
+    package, = (p for p in tomllib.loads((repo / 'Cargo.lock').read_text())['package']
+                if p['name'] == 'libsqlite3-sys')
+    name = 'libsqlite3-sys-' + package['version']
+    target = repo / 'target/aros' / name
+    if (target / 'Cargo.toml').is_file():
+        return target
+    patch = Path(os.environ.get('AROS_SQLITE_PATCH',
+                                project / 'pomaros-rust-aros/crates/libsqlite3-sys-0.28.0-aros.diff'))
+    if digest(patch) != '39239b10c70fae7929f877422689c7fa36627935b8480842db0dc2f8b46eb6a5':
+        raise RuntimeError('unexpected AROS SQLite patch: ' + str(patch))
+    cache = Path(os.environ.get('CARGO_HOME', Path.home() / '.cargo')) / 'registry/cache'
+    archive = next((p for p in cache.glob('*/' + name + '.crate') if digest(p) == package['checksum']), None)
+    if not archive:
+        raise RuntimeError('missing verified ' + name + ' archive, run cargo fetch --locked first')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        with tarfile.open(archive, 'r:gz') as source:
+            source.extractall(tmp, filter='data')
+        unpacked = Path(tmp) / name
+        subprocess.run(['patch', '-F', '0', '-p1', '-i', str(patch.resolve())], cwd=unpacked, check=True)
+        unpacked.rename(target)
+    return target
 
 
 def main():
@@ -70,6 +98,8 @@ def main():
             source = (repo / 'packaging' / source).resolve()
         else:
             source = store / source.name
+        if name == 'libsqlite3-sys' and not (source / 'Cargo.toml').is_file():
+            source = sqlite_source(repo, project)
         if not (source / 'Cargo.toml').is_file():
             raise RuntimeError('missing patched crate: ' + str(source) + '; build the store with crates/store.py of pomaros/rust-aros')
         fields = 'path = ' + json.dumps(str(source))
@@ -106,7 +136,7 @@ def main():
     lock = tomllib.loads(aros_lock.read_text())
     pins = {'libc': '0.2.190', 'memmap2': '0.9.10', 'ctor': '1.0.12',
             'inventory': '0.3.24', 'parking_lot_core': '0.9.12',
-            'backtrace': '0.3.76', 'libsqlite3-sys': '0.28.0'}
+            'backtrace': '0.3.76', 'libsqlite3-sys': '0.39.1'}
     for name, version in pins.items():
         if any(p['name'] == name and p['version'] != version for p in lock['package']):
             subprocess.run(command + ['update', '-p', name, '--precise', version], cwd=repo, env=env, check=True)

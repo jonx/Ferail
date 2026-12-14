@@ -158,6 +158,7 @@ pub(crate) fn entries(surface: MenuSurface) -> impl Iterator<Item = CommandId> {
     items(surface).iter().filter_map(|item| item.id())
 }
 
+#[cfg(any(debug_assertions, test))]
 pub(crate) fn lists(surface: MenuSurface, id: CommandId) -> bool {
     entries(surface).any(|known| known == id)
 }

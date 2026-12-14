@@ -1221,12 +1221,15 @@ impl Stage {
     pub(crate) fn new(dst: &Path) -> std::io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let parent = dst.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut builder = fs::DirBuilder::new();
             builder.mode(0o700);
-        }
+            builder
+        };
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
         for _ in 0..128 {
             let dir = parent.join(format!(
                 ".ferail-stage-{}-{}",

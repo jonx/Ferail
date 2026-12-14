@@ -256,6 +256,9 @@ disk-usage treemap, archive browsing and extraction, favorites, tabs and \
 multi-window, with all filesystem and shell work kept off the UI thread."""
 assets = [
     ["target/release/ferail", "usr/bin/", "755"],
+    ["../../LICENSE-MIT", "usr/share/doc/ferail/", "644"],
+    ["../../LICENSE-APACHE", "usr/share/doc/ferail/", "644"],
+    ["../../THIRD-PARTY-NOTICES.md", "usr/share/doc/ferail/", "644"],
     ["resources/linux/ferail.desktop", "usr/share/applications/", "644"],
     ["resources/ferail.png", "usr/share/icons/hicolor/512x512/apps/ferail.png", "644"],
 ]

@@ -282,6 +282,7 @@ fn arrange(mut items: Vec<PlanItem>, arrangement: &[layout::Slot]) -> Vec<PlanIt
 }
 
 /// Ids appearing more than once in the same plan.
+#[cfg(any(debug_assertions, test))]
 fn duplicate_ids<T: PlanShape>(items: &[T]) -> Vec<&'static str> {
     let mut seen: Vec<&'static str> = Vec::with_capacity(items.len());
     let mut duplicates = Vec::new();

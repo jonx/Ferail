@@ -53,7 +53,13 @@ build against a frozen revision while another checkout is being edited.
 - The patched crate store: `crates/store.py --output DIR` in the same
   repository fetches the pinned crates.io packages, checks their checksums
   and applies their AROS patches.
-- Python 3.11 or newer for the Cargo wrapper.
+- Python 3.11.4 or newer for the Cargo wrapper.
+- For a store without libsqlite3-sys 0.39.1, run `cargo fetch --locked`
+  on the host first. Set `AROS_SQLITE_PATCH` to
+  `crates/libsqlite3-sys-0.28.0-aros.diff` in the rust-aros checkout if it
+  lives outside `$AROS_PROJECT/pomaros-rust-aros`. The wrapper checks the
+  archive and patch hashes, then applies the two VFS changes with `patch`
+  under `target/aros`. The host build and shared store stay unchanged.
 
 ## The script
 
@@ -103,7 +109,7 @@ A stage's verdict does not imply the next one.
   exports duplicate C providers or weak ENOSYS bodies.
 - `packaging/aros/Cargo.lock` must hold libc 0.2.190, memmap2 0.9.10, ctor 1.0.12,
   inventory 0.3.24, parking_lot_core 0.9.12, getrandom 0.4.3,
-  backtrace 0.3.76 and libsqlite3-sys 0.28.0. The script re-pins patched
+  backtrace 0.3.76 and libsqlite3-sys 0.39.1. The script re-pins patched
   versions before a run because Cargo otherwise leaves an override unused.
 - `packaging/aros/include-override/endian.h` supplies byte-order conversions
   for vendored C. The C flags spell GNU `asm` as `__asm__` for strict C modes.
