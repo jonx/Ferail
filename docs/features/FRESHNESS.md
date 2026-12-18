@@ -95,10 +95,13 @@ When an **external** tool writes deep into a subtree, we get no event (the watch
 is non-recursive) and no mtime movement on the ancestors. Two lazy nets bound
 how long that can hide a stale size:
 
-- **TTL.** A cached row counts as a hit only while it is younger than
-  `FOLDER_SIZE_TTL_SECS`
-  ([folder_sizes.rs](../../crates/ferail-gpui/src/folder_sizes.rs), 10 min
-  today, one tunable const). Past that, the next *visit* recomputes. A
+- **TTL.** A cached row counts as a hit only while it is younger than the
+  trust window: Settings ▸ Performance ▸ *Trust folder sizes for*, from one
+  minute to one day, ten minutes by default (`folder_size_ttl_minutes` in the
+  settings file). The workers read it from an atomic in
+  [folder_sizes.rs](../../crates/ferail-gpui/src/folder_sizes.rs)
+  (`set_ttl_minutes`), so a change applies at once, to a running pass too.
+  Past the window, the next *visit* recomputes. A
   recompute only happens when the folder is actually loaded, off the UI thread,
   so a longer TTL trades a little staleness for fewer re-walks of big trees.
 - **Explicit Refresh.** The one gesture that means "measure this again" is the

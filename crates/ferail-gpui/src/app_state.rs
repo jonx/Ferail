@@ -188,6 +188,10 @@ pub struct AppState {
     /// Whether the background folder-size walker runs (Performance).
     /// `None` == never set (defaults to `true`, sizing on).
     pub folder_sizing: Option<bool>,
+    /// Minutes a measured folder size is trusted before a visit measures
+    /// it again (Performance). `None` ==
+    /// [`crate::folder_sizes::DEFAULT_TTL_MINUTES`].
+    pub folder_size_ttl_minutes: Option<u32>,
     /// Whether per-row magic sniffing + Finder-tag reads run
     /// (Performance). `None` == never set (defaults to `true`, on).
     pub file_detail_scan: Option<bool>,
@@ -608,6 +612,9 @@ fn parse(text: &str) -> AppState {
             "thumb_fit" => {
                 out.thumb_fit = Some(val.trim().to_string());
             }
+            "folder_size_ttl_minutes" => {
+                out.folder_size_ttl_minutes = val.parse::<u32>().ok().filter(|m| *m > 0);
+            }
             "folder_sizing" => {
                 out.folder_sizing = parse_bool(val);
             }
@@ -898,6 +905,9 @@ fn serialize(state: &AppState) -> String {
     if let Some(f) = &state.thumb_fit {
         s.push_str(&format!("thumb_fit={f}\n"));
     }
+    if let Some(m) = state.folder_size_ttl_minutes {
+        s.push_str(&format!("folder_size_ttl_minutes={m}\n"));
+    }
     if let Some(b) = state.folder_sizing {
         s.push_str(&format!("folder_sizing={b}\n"));
     }
@@ -1138,6 +1148,7 @@ mod tests {
             retention_days: Some(7),
             report_retention_days: Some(30),
             clipboard_history_retention: Some("quit".to_string()),
+            folder_size_ttl_minutes: Some(60),
             system_thumbnails: Some(false),
             ..AppState::default()
         };
@@ -1152,6 +1163,7 @@ mod tests {
         assert_eq!(back.retention_days, Some(7));
         assert_eq!(back.report_retention_days, Some(30));
         assert_eq!(back.clipboard_history_retention.as_deref(), Some("quit"));
+        assert_eq!(back.folder_size_ttl_minutes, Some(60));
         assert_eq!(back.system_thumbnails, Some(false));
     }
 

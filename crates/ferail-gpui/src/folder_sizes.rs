@@ -10,7 +10,8 @@
 //!
 //! Cache contract (`folder_sizes` table in the metadata DB): a row
 //! is valid while the folder's live mtime equals the row's
-//! `mtime_unix` **and** the row is younger than [`FOLDER_SIZE_TTL_SECS`].
+//! `mtime_unix` **and** the row is younger than the trust window
+//! ([`set_ttl_minutes`], ten minutes unless the user chose otherwise).
 //! Cache hits are sent back immediately in one batch before any
 //! walking starts, so revisiting a folder fills every known size in
 //! a single frame.
@@ -79,7 +80,32 @@ fn aros_walker_enabled() -> bool {
 /// for this). A recompute only happens when the folder is actually
 /// loaded again, off the UI thread, so a longer TTL trades a little
 /// staleness for fewer re-walks of big trees. Tune here, one place.
-const FOLDER_SIZE_TTL_SECS: i64 = 10 * 60;
+///
+/// The user sets it in Settings, Performance ("Trust folder sizes for").
+/// It lives in an atomic because the workers read it off the UI thread:
+/// seeded from the persisted setting at startup ([`set_ttl_minutes`]) and
+/// updated the moment the setting changes, so a pass already running
+/// judges its next row by the new value.
+static FOLDER_SIZE_TTL_SECS: std::sync::atomic::AtomicI64 =
+    std::sync::atomic::AtomicI64::new(DEFAULT_TTL_MINUTES as i64 * 60);
+
+/// How long a measured folder size is trusted when the user has not chosen.
+pub const DEFAULT_TTL_MINUTES: u32 = 10;
+
+/// Set how long a cached folder size is trusted. Zero is read as one
+/// minute: "never trust" is what turning folder sizes off is for.
+pub fn set_ttl_minutes(minutes: u32) {
+    FOLDER_SIZE_TTL_SECS.store(i64::from(minutes.max(1)) * 60, Ordering::Relaxed);
+}
+
+/// The current trust window in minutes (the Settings dropdown's value).
+pub fn ttl_minutes() -> u32 {
+    (ttl_secs() / 60) as u32
+}
+
+fn ttl_secs() -> i64 {
+    FOLDER_SIZE_TTL_SECS.load(Ordering::Relaxed)
+}
 
 /// Which of a measured folder's subdirectories keep a subtotal of their own
 /// in the cache, so that opening one right after its parent was measured is
@@ -396,7 +422,7 @@ fn run_worker(
         match cached {
             Some(rec)
                 if rec.mtime_unix == seed.mtime_unix
-                    && now.saturating_sub(rec.computed_at_unix) < FOLDER_SIZE_TTL_SECS =>
+                    && now.saturating_sub(rec.computed_at_unix) < ttl_secs() =>
             {
                 hit_count += 1;
                 hit_batch.push(SizeRow {
@@ -547,7 +573,7 @@ fn measure_folder(
     let known = |dir: &std::path::Path, dir_mtime: i64| {
         let rec = cached.get(&key(dir))?;
         (rec.mtime_unix == dir_mtime
-            && now.saturating_sub(rec.computed_at_unix) < FOLDER_SIZE_TTL_SECS)
+            && now.saturating_sub(rec.computed_at_unix) < ttl_secs())
             .then_some(KnownSubtotal {
                 // The cache keeps the logical size only, which is the only
                 // axis the Size column reads.
@@ -659,7 +685,7 @@ fn apply_batch(delegate: &mut FileListDelegate, batch: Vec<SizeRow>) {
 /// `folder_sizes` cache: the single-path analogue of the worker's
 /// batch sweep, for Get Info's "Calculate" button. Honors the same
 /// contract: a cached row counts only while its mtime matches the
-/// folder's live mtime and it's younger than [`FOLDER_SIZE_TTL_SECS`];
+/// folder's live mtime and it's younger than the trust window;
 /// otherwise the folder is walked and the result written through, so
 /// the file list and Get Info share one source of truth (and one
 /// invalidation path). Runs on the caller's background thread. A
@@ -680,7 +706,7 @@ pub(crate) fn folder_size_cached(
         if let Ok(guard) = db.lock() {
             if let Ok(Some(rec)) = guard.get_folder_size(&path_str) {
                 if rec.mtime_unix == mtime_unix
-                    && now_unix().saturating_sub(rec.computed_at_unix) < FOLDER_SIZE_TTL_SECS
+                    && now_unix().saturating_sub(rec.computed_at_unix) < ttl_secs()
                 {
                     return rec.size;
                 }
@@ -885,6 +911,18 @@ mod tests {
         assert_eq!(forced.reused, 0);
         assert_eq!(forced.totals.apparent, 30);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The trust window is the user's setting, never zero. Only values of
+    /// ten minutes and more are set here: the other tests in this module
+    /// run in the same process and rely on the default being at least that.
+    #[test]
+    fn the_trust_window_follows_the_setting() {
+        set_ttl_minutes(60);
+        assert_eq!(ttl_minutes(), 60);
+        assert_eq!(ttl_secs(), 3_600);
+        set_ttl_minutes(DEFAULT_TTL_MINUTES);
+        assert_eq!(ttl_secs(), 600);
     }
 
     #[test]

@@ -2308,6 +2308,40 @@ fn performance_page() -> SettingPage {
                         cx.set_global(crate::folder_sizes::FolderSizingEnabled(val));
                     },
                 ))
+                // The cache's trust window. Short re-measures often; long
+                // leaves changes other apps make deep inside a folder
+                // unseen for longer. Applies at once, to running passes too.
+                .item(dropdown_setting_with(
+                    tr!("Trust folder sizes for"),
+                    tr!(
+                        "How long a measured folder size is reused before the folder is \
+                     measured again. What you do in Ferail, and files added to or removed \
+                     from a folder itself, always count at once. A longer time means \
+                     changes other apps make deep inside a folder take longer to show. \
+                     Refresh always measures again."
+                    ),
+                    &[
+                        ("1", msgid!("1 minute")),
+                        ("10", msgid!("10 minutes")),
+                        ("60", msgid!("1 hour")),
+                        ("480", msgid!("8 hours")),
+                        ("1440", msgid!("1 day")),
+                    ],
+                    &[],
+                    || crate::folder_sizes::ttl_minutes().to_string(),
+                    |value: &str, _cx: &mut App| {
+                        let minutes = value
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|m| *m > 0)
+                            .unwrap_or(crate::folder_sizes::DEFAULT_TTL_MINUTES);
+                        crate::folder_sizes::set_ttl_minutes(minutes);
+                        app_state::save(&AppState {
+                            folder_size_ttl_minutes: Some(minutes),
+                            ..app_state::load()
+                        });
+                    },
+                ))
                 // Magic-byte sniffing (Format column) + Finder-tag xattr
                 // reads (tag dots): the two remaining per-row disk costs on
                 // every folder load. Bundled into one switch.

@@ -1984,6 +1984,12 @@ impl Shell {
         cx.set_global(crate::grid::ThumbFitMode(crate::grid::ThumbFit::from_str(
             persisted.thumb_fit.as_deref().unwrap_or("best"),
         )));
+        // Seed how long a measured folder size is trusted.
+        crate::folder_sizes::set_ttl_minutes(
+            persisted
+                .folder_size_ttl_minutes
+                .unwrap_or(crate::folder_sizes::DEFAULT_TTL_MINUTES),
+        );
         // Seed the folder-size walker master switch. Default true (on).
         cx.set_global(crate::folder_sizes::FolderSizingEnabled(
             persisted.folder_sizing.unwrap_or(true) && !safe_mode,

@@ -8,6 +8,12 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **You choose how long a folder size is trusted.** Settings, Performance,
+  *Trust folder sizes for*: one minute, ten minutes (as before), one hour,
+  eight hours or one day. A longer time means fewer re-measurements, at the
+  price that changes other apps make deep inside a folder take longer to
+  show. What you do in Ferail and Refresh are never delayed by it.
+
 - **Folder sizes no longer take over the machine.** Measuring the folders of
   a big tree used every core for as long as it lasted, and at launch two
   measurements of the same folders could run side by side. The automatic
