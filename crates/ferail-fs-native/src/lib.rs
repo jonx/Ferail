@@ -55,7 +55,10 @@ pub use archive::{
     ArchiveRename, ArchiveStamp, ArchiveSummary, ConvertOptions, ConvertOutcome, CreateOptions,
     ExtractOptions, ExtractOutcome, SkipReason, SkippedEntry,
 };
-pub use disk_usage_scanner::{recursive_size, recursive_totals, SubtreeTotals, DEFAULT_DU_BATCH};
+pub use disk_usage_scanner::{
+    recursive_size, recursive_totals, recursive_totals_incremental, DirectorySubtotal,
+    KnownSubtotal, SubtreeTotals, SubtreeWalk, SubtreeWalkOptions, DEFAULT_DU_BATCH,
+};
 pub use dupes::{
     clone_dedup, file_content_hash, CachedHash, DupeFact, DupeHashCache, DupeMember, DupeMode, DupeOpts, DupePhase, DupeStats,
     SimilarImageIndexEntry, SimilarImageInfo, DEFAULT_DUPE_BATCH, PARTIAL_HASH_BYTES,

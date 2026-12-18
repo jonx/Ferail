@@ -31,6 +31,15 @@
 //! Nothing else bypasses the cache. Navigation, revisiting a folder you
 //! just left, and the window coming forward all answer from it: the
 //! Size column is meant to settle, not to re-measure under the user.
+//!
+//! A walk also serves the folders below it ([`measure_folder`]): it
+//! stores a subtotal row for each sizeable subdirectory it passes
+//! through, reuses the valid ones instead of reading them again, and
+//! keeps the finished ones when a navigation interrupts it. Opening a
+//! subfolder of a measured folder, and coming back, are cache hits.
+//!
+//! The passes are ambient, so they read gently: two threads below
+//! interactive priority, one pass per tab at a time.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -41,7 +50,8 @@ use std::time::{Duration, Instant};
 
 use ferail_core::{EntryKind, NodeId};
 use ferail_fs_native::{
-    NativeFs, SubtreeTotals, folder_contents_summary, humanize_bytes, recursive_totals,
+    KnownSubtotal, NativeFs, SubtreeTotals, SubtreeWalkOptions, folder_contents_summary,
+    humanize_bytes, recursive_totals_incremental,
 };
 use ferail_meta::{FolderSizeRecord, MetadataDb};
 use gpui::Entity;
@@ -70,6 +80,25 @@ fn aros_walker_enabled() -> bool {
 /// loaded again, off the UI thread, so a longer TTL trades a little
 /// staleness for fewer re-walks of big trees. Tune here, one place.
 const FOLDER_SIZE_TTL_SECS: i64 = 10 * 60;
+
+/// Which of a measured folder's subdirectories keep a subtotal of their own
+/// in the cache, so that opening one right after its parent was measured is
+/// a cache hit instead of a second walk of the same files.
+#[derive(Clone, Copy)]
+struct SubtotalPolicy {
+    /// Levels below the measured folder. Each later walk caches its own top
+    /// levels, so drilling deeper stays incremental; the bound keeps one
+    /// walk's bookkeeping and writes small whatever the tree's size.
+    depth: u8,
+    /// Smallest subtree (files and folders, recursively) worth a row: a
+    /// smaller one is walked again in less time than it is worth storing.
+    min_items: u64,
+}
+
+const SUBTOTALS: SubtotalPolicy = SubtotalPolicy {
+    depth: 4,
+    min_items: 256,
+};
 const SIZE_CHANNEL_BATCHES: usize = 8;
 const SIZE_ROWS_PER_BATCH: usize = 64;
 const SIZE_BATCH_MAX_LATENCY: Duration = Duration::from_millis(100);
@@ -405,33 +434,34 @@ fn run_worker(
 
     let mut ready = Vec::with_capacity(SIZE_ROWS_PER_BATCH);
     let mut last_flush = Instant::now();
+    let mut reused = 0u64;
+    let mut subtotals_cached = 0usize;
+    let walked = misses.len();
     for seed in misses {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
+        // Ambient work: a couple of readers below interactive priority.
+        // A cancelled walk has no total to show for this folder.
+        let Some(measured) = measure_folder(
+            &seed.path,
+            seed.mtime_unix,
+            db.as_ref(),
+            &cancel,
+            force,
+            true,
+            SUBTOTALS,
+        ) else {
+            return;
+        };
+        reused += measured.reused;
+        subtotals_cached += measured.subtotals_cached;
         let SubtreeTotals {
             apparent: size,
             files,
             dirs,
             ..
-        } = recursive_totals(&seed.path, &cancel);
-        // A cancelled walk returns a partial sum, neither cacheable
-        // nor showable.
-        if cancel.load(Ordering::Relaxed) {
-            return;
-        }
-        if let Some(db) = db.as_ref() {
-            if let Ok(guard) = db.lock() {
-                let _ = guard.upsert_folder_size(&FolderSizeRecord {
-                    path: seed.path.to_string_lossy().into_owned(),
-                    mtime_unix: seed.mtime_unix,
-                    size,
-                    computed_at_unix: now_unix(),
-                    file_count: files,
-                    dir_count: dirs,
-                });
-            }
-        }
+        } = measured.totals;
         ready.push(SizeRow {
             row_ix: seed.row_ix,
             node: seed.node,
@@ -450,6 +480,131 @@ fn run_worker(
     if !ready.is_empty() {
         let _ = tx.send_blocking(ready);
     }
+    // How much of the pass the cache absorbed below the listed folders:
+    // subtotals reused instead of read, and subtotals left for next time.
+    if walked > 0 {
+        crate::log_info!(
+            90,
+            "folder-sizes: walked {walked}, reused {reused} cached subtotal(s), cached {subtotals_cached} more"
+        );
+    }
+}
+
+/// One folder measured through the cache.
+struct Measured {
+    totals: SubtreeTotals,
+    /// Subdirectories answered by a cached subtotal instead of a read.
+    reused: u64,
+    /// Subtotal rows written for subdirectories, beside the folder's own.
+    subtotals_cached: usize,
+}
+
+/// Walk `path` and write the result through the `folder_sizes` cache: the
+/// folder's own row, plus a subtotal row for each subdirectory `policy`
+/// keeps, in one transaction. Unless `force`, subdirectories whose cached
+/// subtotal is still valid (composable, same mtime, younger than the TTL)
+/// are taken from the cache and not read, so a walk interrupted by a
+/// navigation is resumed by the next one instead of started over.
+///
+/// The result is exactly what an uncached walk returns: a subtotal is
+/// reused or stored only where hard links cannot make it differ (see
+/// `recursive_totals_incremental`), and a row built on reused parts is
+/// dated as its oldest part, so reuse never extends a stale value's life.
+///
+/// `background` selects ambient pacing (the file list's own passes) over
+/// full speed (a measurement the user asked for). Returns `None` when
+/// `cancel` fired before the walk finished: the folder's own row is not
+/// stored then, only the subtotals of subdirectories read to the end.
+/// Runs on a background thread.
+fn measure_folder(
+    path: &std::path::Path,
+    mtime_unix: i64,
+    db: Option<&Arc<Mutex<MetadataDb>>>,
+    cancel: &AtomicBool,
+    force: bool,
+    background: bool,
+    policy: SubtotalPolicy,
+) -> Option<Measured> {
+    let key = |p: &std::path::Path| {
+        ferail_core::node_store::normalize_path_key(p)
+            .to_string_lossy()
+            .into_owned()
+    };
+    let now = now_unix();
+    // One range read up front, then the lock is released for the walk.
+    let cached: std::collections::HashMap<String, FolderSizeRecord> = if force {
+        Default::default()
+    } else {
+        db.and_then(|db| {
+            let guard = db.lock().ok()?;
+            guard.composable_folder_sizes_under(&key(path)).ok()
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .map(|rec| (rec.path.clone(), rec))
+        .collect()
+    };
+    let known = |dir: &std::path::Path, dir_mtime: i64| {
+        let rec = cached.get(&key(dir))?;
+        (rec.mtime_unix == dir_mtime
+            && now.saturating_sub(rec.computed_at_unix) < FOLDER_SIZE_TTL_SECS)
+            .then_some(KnownSubtotal {
+                // The cache keeps the logical size only, which is the only
+                // axis the Size column reads.
+                totals: SubtreeTotals {
+                    apparent: rec.size,
+                    allocated: 0,
+                    files: rec.file_count,
+                    dirs: rec.dir_count,
+                },
+                computed_at_unix: rec.computed_at_unix,
+            })
+    };
+    let walk = recursive_totals_incremental(
+        path,
+        cancel,
+        &SubtreeWalkOptions {
+            background,
+            subtotal_depth: policy.depth,
+            subtotal_min_items: policy.min_items,
+            known: (!cached.is_empty()).then_some(&known),
+        },
+    );
+    let computed_at_unix = walk.oldest_reused_unix.map_or(now, |oldest| oldest.min(now));
+    let mut rows = Vec::with_capacity(walk.subtotals.len() + 1);
+    // The folder's own row only from a walk that read everything. A
+    // cancelled walk still hands over the subdirectories it read to the
+    // end: each is exact, and the next walk picks up from them.
+    if walk.complete {
+        rows.push(FolderSizeRecord {
+            path: path.to_string_lossy().into_owned(),
+            mtime_unix,
+            size: walk.totals.apparent,
+            computed_at_unix,
+            file_count: walk.totals.files,
+            dir_count: walk.totals.dirs,
+            composable: walk.composable,
+        });
+    }
+    rows.extend(walk.subtotals.iter().map(|sub| FolderSizeRecord {
+        path: key(&sub.path),
+        mtime_unix: sub.mtime_unix,
+        size: sub.totals.apparent,
+        computed_at_unix,
+        file_count: sub.totals.files,
+        dir_count: sub.totals.dirs,
+        composable: true,
+    }));
+    if let Some(db) = db {
+        if let Ok(guard) = db.lock() {
+            let _ = guard.upsert_folder_sizes(&rows);
+        }
+    }
+    walk.complete.then_some(Measured {
+        totals: walk.totals,
+        reused: walk.reused,
+        subtotals_cached: walk.subtotals.len(),
+    })
 }
 
 /// Apply resolved sizes to the live `FileEntry` rows, matched by
@@ -508,7 +663,7 @@ fn apply_batch(delegate: &mut FileListDelegate, batch: Vec<SizeRow>) {
 /// otherwise the folder is walked and the result written through, so
 /// the file list and Get Info share one source of truth (and one
 /// invalidation path). Runs on the caller's background thread. A
-/// cancelled walk returns its partial sum and is *not* cached.
+/// cancelled walk returns 0, which the caller must not show.
 pub(crate) fn folder_size_cached(
     path: &std::path::Path,
     db: Option<&Arc<Mutex<MetadataDb>>>,
@@ -532,31 +687,12 @@ pub(crate) fn folder_size_cached(
             }
         }
     }
-    let SubtreeTotals {
-        apparent: size,
-        files,
-        dirs,
-        ..
-    } = recursive_totals(path, cancel);
-    if cancel.load(Ordering::Relaxed) {
-        return size;
-    }
-    // Write through the full record: this shares the `folder_sizes`
-    // cache with the file-list worker, so the counts must land too or a
-    // later cache hit there would read this row as "0 files".
-    if let Some(db) = db {
-        if let Ok(guard) = db.lock() {
-            let _ = guard.upsert_folder_size(&FolderSizeRecord {
-                path: path_str.into_owned(),
-                mtime_unix,
-                size,
-                computed_at_unix: now_unix(),
-                file_count: files,
-                dir_count: dirs,
-            });
-        }
-    }
-    size
+    // The user asked for this number: full speed. Same write-through as
+    // the file-list worker (one cache, one invalidation path), subtotals
+    // included. A cancelled walk has no usable sum.
+    measure_folder(path, mtime_unix, db, cancel, false, false, SUBTOTALS)
+        .map(|measured| measured.totals.apparent)
+        .unwrap_or(0)
 }
 
 fn now_unix() -> i64 {
@@ -588,6 +724,7 @@ mod tests {
                     computed_at_unix: computed_at,
                     file_count: 1,
                     dir_count: 0,
+                    composable: false,
                 })
                 .unwrap();
             seeds.push(SizeSeed {
@@ -612,5 +749,162 @@ mod tests {
                 .all(|batch| batch.len() <= SIZE_ROWS_PER_BATCH)
         );
         assert_eq!(batches.iter().map(Vec::len).sum::<usize>(), 131);
+    }
+
+    /// A scratch tree: `big/{a/{1,2}, b/{3}}` with 10-byte files.
+    fn scratch_tree(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "ferail-folder-sizes-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("big/a")).unwrap();
+        std::fs::create_dir_all(root.join("big/b")).unwrap();
+        for file in ["big/a/1", "big/a/2", "big/b/3"] {
+            std::fs::write(root.join(file), [0u8; 10]).unwrap();
+        }
+        root
+    }
+
+    fn mtime_of(path: &std::path::Path) -> i64 {
+        std::fs::metadata(path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+
+    /// Every subtree is worth a row, so a three-file fixture exercises it.
+    const EVERY_SUBTREE: SubtotalPolicy = SubtotalPolicy {
+        depth: 4,
+        min_items: 1,
+    };
+
+    fn measure(
+        path: &std::path::Path,
+        db: &Arc<Mutex<MetadataDb>>,
+        force: bool,
+    ) -> Measured {
+        measure_folder(
+            path,
+            mtime_of(path),
+            Some(db),
+            &AtomicBool::new(false),
+            force,
+            true,
+            EVERY_SUBTREE,
+        )
+        .expect("not cancelled")
+    }
+
+    /// Measuring a folder leaves a subtotal for each subdirectory, so
+    /// opening the folder afterwards walks nothing.
+    #[test]
+    fn opening_a_measured_folder_is_answered_from_its_subtotals() {
+        let root = scratch_tree("drill");
+        let big = root.join("big");
+        let db = Arc::new(Mutex::new(MetadataDb::in_memory().unwrap()));
+        let measured = measure(&big, &db, false);
+        assert_eq!(measured.totals.apparent, 30);
+        assert_eq!((measured.totals.files, measured.totals.dirs), (3, 2));
+        assert_eq!(measured.subtotals_cached, 2);
+
+        // The listing of `big`: its two directories as seeds.
+        let seeds: Vec<SizeSeed> = ["a", "b"]
+            .iter()
+            .enumerate()
+            .map(|(row_ix, name)| SizeSeed {
+                row_ix,
+                node: ferail_core::NodeId::from_raw(row_ix as u64 + 1).unwrap(),
+                path: big.join(name),
+                mtime_unix: mtime_of(&big.join(name)),
+            })
+            .collect();
+        // Remove the files: a walk would now find nothing, a hit still
+        // reports what was measured. (Deleting touches only `a`'s and
+        // `b`'s own listings in real use; here the seeds carry the mtimes
+        // read before the removal, as an unchanged folder would.)
+        for file in ["a/1", "a/2", "b/3"] {
+            std::fs::remove_file(big.join(file)).unwrap();
+        }
+        let (tx, rx) = async_channel::bounded(16);
+        run_worker(seeds, Some(db), false, Arc::new(AtomicBool::new(false)), tx);
+        let mut sizes: Vec<(usize, u64, u64)> = Vec::new();
+        while let Ok(batch) = rx.try_recv() {
+            sizes.extend(batch.iter().map(|r| (r.row_ix, r.size, r.file_count)));
+        }
+        sizes.sort();
+        assert_eq!(sizes, vec![(0, 20, 2), (1, 10, 1)]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Coming back to a parent whose own row is gone (its walk was cancelled,
+    /// or a change invalidated it) reuses the children's valid subtotals
+    /// instead of reading them again, and the result is dated as its oldest
+    /// part. Refresh reads everything.
+    #[test]
+    fn a_walk_reuses_valid_subtotals_and_refresh_does_not() {
+        let root = scratch_tree("reuse");
+        let big = root.join("big");
+        let db = Arc::new(Mutex::new(MetadataDb::in_memory().unwrap()));
+        measure(&big, &db, false);
+        let key = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        // Mark `a`'s subtotal: a value no read could produce, measured
+        // five minutes ago. Then drop the parent's row.
+        let then = now_unix() - 300;
+        {
+            let guard = db.lock().unwrap();
+            let mut a = guard.get_folder_size(&key(&big.join("a"))).unwrap().unwrap();
+            assert!(a.composable);
+            a.size = 999;
+            a.computed_at_unix = then;
+            guard.upsert_folder_size(&a).unwrap();
+            guard.delete_folder_size(&key(&big)).unwrap();
+        }
+        let again = measure(&big, &db, false);
+        assert_eq!(again.reused, 2, "both children came from the cache");
+        assert_eq!(again.totals.apparent, 999 + 10);
+        let row = db.lock().unwrap().get_folder_size(&key(&big)).unwrap().unwrap();
+        assert_eq!(row.computed_at_unix, then, "only as fresh as its oldest part");
+
+        // A subtotal whose folder changed since (another mtime) is read.
+        {
+            let guard = db.lock().unwrap();
+            let mut a = guard.get_folder_size(&key(&big.join("a"))).unwrap().unwrap();
+            a.mtime_unix -= 1;
+            guard.upsert_folder_size(&a).unwrap();
+        }
+        let after_change = measure(&big, &db, false);
+        assert_eq!(after_change.reused, 1);
+        assert_eq!(after_change.totals.apparent, 30);
+
+        // Refresh trusts nothing.
+        let forced = measure(&big, &db, true);
+        assert_eq!(forced.reused, 0);
+        assert_eq!(forced.totals.apparent, 30);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_measurement_cancelled_before_it_reads_stores_nothing() {
+        let root = scratch_tree("cancel");
+        let big = root.join("big");
+        let db = Arc::new(Mutex::new(MetadataDb::in_memory().unwrap()));
+        let cancelled = measure_folder(
+            &big,
+            mtime_of(&big),
+            Some(&db),
+            &AtomicBool::new(true),
+            false,
+            true,
+            EVERY_SUBTREE,
+        );
+        assert!(cancelled.is_none());
+        let guard = db.lock().unwrap();
+        assert!(guard.get_folder_size(&big.to_string_lossy()).unwrap().is_none());
+        assert!(guard.composable_folder_sizes_under(&root.to_string_lossy()).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

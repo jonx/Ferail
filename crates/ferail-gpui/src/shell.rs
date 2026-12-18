@@ -2593,7 +2593,7 @@ impl Shell {
             let returned = active && !this.was_window_active;
             this.was_window_active = active;
             if returned {
-                this.restart_folder_size_passes(false, cx);
+                this.reseed_folder_size_passes(cx);
                 this.refresh_git_on_activation(cx);
             }
         });
@@ -6019,7 +6019,17 @@ impl Shell {
             // Plain navigation, including coming back to a folder you just
             // left: answers from the `folder_sizes` rows the last pass wrote.
             let force_sizes = self.tabs[idx].force_folder_sizes;
-            self.tabs[idx].folder_size_cancel = Some(size_cancel.clone());
+            // Stop whatever pass this tab still has before starting the
+            // next one. A pass can start while this load is in flight (the
+            // metadata DB attaching at launch, the window coming forward);
+            // replacing its flag without flipping it left both passes
+            // walking the same folders side by side.
+            if let Some(previous) = self.tabs[idx]
+                .folder_size_cancel
+                .replace(size_cancel.clone())
+            {
+                previous.store(true, Ordering::Relaxed);
+            }
             // Refresh is the user asking for the measurement now; every
             // other load waits until the app has been idle for a moment
             // (`folder_sizes::start_when_idle`), so a run of quick
@@ -6587,7 +6597,27 @@ impl Shell {
             && self.tabs.iter().all(|tab| tab.load_cancel.is_none())
     }
 
+    /// The window came forward: re-seed every tab's sizes from the cache,
+    /// except where a pass for the current listing is still waiting or
+    /// walking. That pass is already doing this work; restarting it would
+    /// throw away the folder it is in the middle of.
+    fn reseed_folder_size_passes(&mut self, cx: &mut Context<Self>) {
+        self.restart_folder_size_passes_where(false, false, cx);
+    }
+
     fn restart_folder_size_passes(&mut self, force: bool, cx: &mut Context<Self>) {
+        self.restart_folder_size_passes_where(force, true, cx);
+    }
+
+    /// `interrupt_running = false` leaves alone a tab whose pass is still
+    /// in flight: the tab's cancel flag is shared with that pass until it
+    /// ends, so a second owner means it has not ended.
+    fn restart_folder_size_passes_where(
+        &mut self,
+        force: bool,
+        interrupt_running: bool,
+        cx: &mut Context<Self>,
+    ) {
         // Respect the Performance toggle: this is also the activation
         // re-seed path (`observe_window_activation`), so disabling folder
         // sizing stops the re-scan that would otherwise fire every time
@@ -6602,6 +6632,13 @@ impl Shell {
         let fs = self.process.fs.clone();
         let tasks = self.process.tasks.clone();
         for idx in 0..self.tabs.len() {
+            if !interrupt_running
+                && self.tabs[idx].folder_size_cancel.as_ref().is_some_and(|flag| {
+                    Arc::strong_count(flag) > 1 && !flag.load(Ordering::Relaxed)
+                })
+            {
+                continue;
+            }
             if let Some(cancel) = self.tabs[idx].folder_size_cancel.take() {
                 cancel.store(true, Ordering::Relaxed);
             }

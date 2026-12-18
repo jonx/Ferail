@@ -194,17 +194,6 @@ Net-new, but each sits on plumbing that already exists.
   disappearing) and the folder *sizes* together, since both go stale the same
   way. Pairs with the Favorites missing-transitions item and the NodeStore
   identity item.
-- **Write per-directory subtotals through the folder-size walk.**
-  `recursive_totals` sums a subtree into one grand total and keeps no
-  per-directory breakdown, so sizing `Downloads` walks every descendant but
-  caches only the top-level rows; navigating *into* a subfolder re-walks it
-  from scratch. Cache a `folder_sizes` row (size plus counts) for **every**
-  directory the walk descends, keyed by each subdir's own path and mtime, so a
-  later drill-down is a pure cache hit. This turns the pre-order stack sum into
-  a post-order accumulation and multiplies DB writes from a handful per listing
-  to thousands per top-level folder: batch them in one transaction and weigh
-  the write amplification against the drill-down win first. Only worth doing if
-  drill-down re-walks prove noticeable on a slow disk.
 
 ## Search
 

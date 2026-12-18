@@ -8,6 +8,21 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Folder sizes no longer take over the machine.** Measuring the folders of
+  a big tree used every core for as long as it lasted, and at launch two
+  measurements of the same folders could run side by side. The automatic
+  measurement now runs quietly in the background, at about a sixth of the
+  processor load, and only one at a time. It takes roughly twice as long on a
+  first visit. Disk Usage and Calculate in Get Info, which you start
+  yourself, keep full speed.
+
+- **A folder measured once is not measured again when you browse into it.**
+  Opening a subfolder of a folder whose size is already shown answers from
+  what that measurement found, and coming back to the parent reuses the
+  subfolders already measured instead of reading the whole tree again. A
+  measurement interrupted because you moved on keeps the subfolders it had
+  finished. Sizes stay exact; Refresh still measures everything afresh.
+
 ## 0.8.2 - 2026-12-15
 
 - **Safer file operations.** Replace prepares the new item before retiring the

@@ -17,6 +17,8 @@ such cache.
 
 - [The problem](#the-problem)
 - [The model - three mechanisms](#the-model---three-mechanisms)
+- [Subtotals: one walk serves the folders below it](#subtotals-one-walk-serves-the-folders-below-it)
+- [Pacing](#pacing)
 - [One source of truth](#one-source-of-truth)
 - [Where each piece lives](#where-each-piece-lives)
 - [Known gaps / future work](#known-gaps--future-work)
@@ -125,10 +127,11 @@ how long that can hide a stale size:
   for the measurement and goes straight to `start`.
 
 - **Activation re-seed.** When the window returns from the background we re-run
-  the pass, but **cache-first** (`restart_folder_size_passes(force = false)`)
+  the pass, but **cache-first** (`reseed_folder_size_passes`)
   and through the same idle gate as a navigation,
   so rows whose TTL lapsed while we were away get recomputed and everything else
-  answers instantly. It reuses GPUI's framework-level
+  answers instantly. A tab whose pass for the current listing is still waiting
+  or walking is left alone: that pass is already doing the work. It reuses GPUI's framework-level
   `observe_window_activation` (no new platform-shell surface) and only fires on
   a genuine background→foreground transition: the `Shell::was_window_active`
   guard skips the initial launch activation and any same-state re-fire.
@@ -147,9 +150,56 @@ how long that can hide a stale size:
 > recursive watcher feeding `invalidate_folder_size_ancestors`, not a periodic
 > re-walk.
 
+## Subtotals: one walk serves the folders below it
+
+A walk of a folder reads every directory underneath, so it also knows what
+each of them holds. `measure_folder`
+([folder_sizes.rs](../../crates/ferail-gpui/src/folder_sizes.rs)) keeps that
+instead of discarding it, through
+`ferail_fs_native::recursive_totals_incremental`:
+
+- **Subtotals are written.** Beside the folder's own row, the walk stores a
+  `folder_sizes` row for each subdirectory within four levels that holds at
+  least 256 items (`SubtotalPolicy`), all in one transaction. Opening such a
+  subdirectory afterwards is a cache hit. A smaller one is walked again in
+  milliseconds, and a deeper one gets its rows from the walk that starts
+  there, so the bookkeeping of one walk stays bounded whatever the tree's
+  size: 1.041 rows for a tree of 395.000 directories.
+- **Subtotals are reused.** Before walking, the worker reads the valid rows
+  below the folder in one range query. A subdirectory whose row still holds
+  (same mtime, younger than the TTL) is taken from the cache and not read. A
+  walk therefore resumes from what earlier walks left: returning to a parent
+  after measuring its children costs the listing of the parent, not its tree.
+- **An interrupted walk keeps what it finished.** A navigation cancels the
+  pass. The folder's own row is not written then, but the subtotals of
+  subdirectories read to the end are, because each is exact on its own. The
+  background walk goes depth first so that subtrees finish one after another.
+- **Reuse never extends a value's life.** A row built on reused subtotals is
+  dated as its oldest part, so the TTL bounds every byte in it.
+
+The totals are the same with a warm cache as with a cold one. Hard links are
+the one way a subtotal could differ from walking the directory alone (a file
+linked into two directories counts once in their common parent), so a
+subtree holding a file with several links is never stored as a subtotal and
+its row is marked not `composable`: valid for that folder, never reused
+inside a larger walk. Rows written before the `composable` column existed
+read as not composable.
+
+## Pacing
+
+The file list's passes are ambient: nobody asked for them. They read with two
+threads at utility priority (`WalkPriority::Background`), where a scan the
+user starts (Disk Usage, Get Info's Calculate) uses up to eight at normal
+priority. Measured over 2,8 million files on APFS: eight readers finish in
+14 s at 459 % of a core, two background readers in 33 s at 76 %, and adding a
+third or fourth costs twice the CPU for no shorter wait.
+
+A tab runs one pass at a time. Starting a pass flips the previous pass's
+cancel flag first, whichever path started it.
+
 ## One source of truth
 
-Get Info's "Calculate" button shares the same cache via
+Get Info's "Calculate" button shares the same cache, subtotals included, via
 `folder_sizes::folder_size_cached`
 ([folder_sizes.rs](../../crates/ferail-gpui/src/folder_sizes.rs)): a folder
 already sized in the Size column answers instantly, and a value computed in the
@@ -165,8 +215,10 @@ disagree.
 | TTL, `force`, batch worker, single-path helper | [folder_sizes.rs](../../crates/ferail-gpui/src/folder_sizes.rs) |
 | Ancestor invalidation choke point | `Shell::invalidate_folder_size_ancestors` in [shell.rs](../../crates/ferail-gpui/src/shell.rs) |
 | Forced re-walk on Refresh | `Tab::force_folder_sizes` ([tab.rs](../../crates/ferail-gpui/src/shell/tab.rs)), armed in `Shell::on_refresh`, consumed in `finish_directory_load_in_tab` |
-| Cache-first re-seed on return | `observe_window_activation` wiring in `Shell::new`; `restart_folder_size_passes(force = false)` |
-| Hit/miss visibility | `folder-sizes: N cache hit(s), M to walk` at log level 90 |
+| Cache-first re-seed on return | `observe_window_activation` wiring in `Shell::new`; `reseed_folder_size_passes` |
+| Subtotals, reuse, exactness under hard links | `recursive_totals_incremental` in [disk_usage_scanner.rs](../../crates/ferail-fs-native/src/disk_usage_scanner.rs); `measure_folder` in [folder_sizes.rs](../../crates/ferail-gpui/src/folder_sizes.rs); `composable_folder_sizes_under` in [db.rs](../../crates/ferail-meta/src/db.rs) |
+| Background pacing | `WalkPriority`, `background_recursive_workers` in [directory_reader.rs](../../crates/ferail-fs-native/src/directory_reader.rs) |
+| Hit/miss visibility | `folder-sizes: N cache hit(s), M to walk`, then `walked N, reused R cached subtotal(s), cached C more`, at log level 90 |
 | Get Info reuse | `calculate_size` in [entry_info.rs](../../crates/ferail-gpui/src/entry_info.rs) |
 
 ## Known gaps / future work

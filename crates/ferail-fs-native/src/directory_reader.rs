@@ -169,10 +169,34 @@ pub(crate) fn walk<C: DirectoryContext + Send + Sync>(
     initial: C,
     cancel: &AtomicBool,
     workers: usize,
+    visitor: impl FnMut(DirectoryWalkEvent<'_, C>) -> Vec<C>,
+) {
+    walk_at(initial, cancel, workers, WalkPriority::User, visitor);
+}
+
+/// How hard a walk may lean on the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WalkPriority {
+    /// The user asked for this scan and is waiting on it.
+    User,
+    /// Ambient work nobody asked for (the file list's folder sizes): its
+    /// reader threads run below everything interactive, so a walk over a
+    /// big tree never competes with the user's own work for the CPU.
+    Background,
+}
+
+/// [`walk`] with an explicit [`WalkPriority`]. A background walk always
+/// reads on its own threads, even a single one, so the lowered priority
+/// never sticks to the caller's (pooled) thread.
+pub(crate) fn walk_at<C: DirectoryContext + Send + Sync>(
+    initial: C,
+    cancel: &AtomicBool,
+    workers: usize,
+    priority: WalkPriority,
     mut visitor: impl FnMut(DirectoryWalkEvent<'_, C>) -> Vec<C>,
 ) {
     let workers = workers.max(1);
-    if workers == 1 {
+    if workers == 1 && priority == WalkPriority::User {
         let mut reader = NativeDirectoryReader::new();
         let mut queue = VecDeque::from([initial]);
         while let Some(context) = queue.pop_front() {
@@ -216,6 +240,9 @@ pub(crate) fn walk<C: DirectoryContext + Send + Sync>(
             let queue = queue.clone();
             let event_tx = event_tx.clone();
             scope.spawn(move || {
+                if priority == WalkPriority::Background {
+                    lower_current_thread_priority();
+                }
                 let mut reader = NativeDirectoryReader::new();
                 loop {
                     let context = {
@@ -227,7 +254,18 @@ pub(crate) fn walk<C: DirectoryContext + Send + Sync>(
                         if state.stopped {
                             return;
                         }
-                        state.items.pop_front().expect("non-empty work queue")
+                        // A background walk goes depth first: subtrees
+                        // finish one after another instead of all at the
+                        // end, so a walk interrupted halfway has whole
+                        // subtrees to show for it, and the queue stays
+                        // short. A user's scan keeps breadth first, which
+                        // fills a view top level first.
+                        if priority == WalkPriority::Background {
+                            state.items.pop_back()
+                        } else {
+                            state.items.pop_front()
+                        }
+                        .expect("non-empty work queue")
                     };
 
                     if event_tx.send(WalkEvent::Started(context.clone())).is_err() {
@@ -331,6 +369,36 @@ impl DirectoryContext for PathBuf {
 
 fn context_path<C: DirectoryContext>(context: &C) -> &Path {
     context.directory_path()
+}
+
+/// Put the calling thread below interactive work for the rest of its life.
+/// macOS: the *utility* QoS class, which the scheduler runs behind
+/// user-initiated work and prefers the efficiency cores for. Linux: a
+/// positive nice value (per thread there). A failure changes nothing and
+/// is ignored: the walk is then merely as eager as before.
+fn lower_current_thread_priority() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: plain libpthread call on the current thread.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    }
+    #[cfg(target_os = "linux")]
+    // SAFETY: `who == 0` names the calling thread on Linux.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+    }
+}
+
+/// How many readers an ambient ([`WalkPriority::Background`]) walk may use:
+/// two where parallel reads are suitable at all, else one. The full
+/// [`recommended_recursive_workers`] count is for scans the user started.
+///
+/// Two is measured, not guessed. Over 2,8 million files on APFS at utility
+/// priority: one reader took 66 s at 37 % of a core, two 33 s at 76 %,
+/// three 28 s at 146 %, four 35 s at 201 %. Past two, more readers burn
+/// CPU without finishing sooner.
+pub(crate) fn background_recursive_workers(path: &Path) -> usize {
+    recommended_recursive_workers(path).min(2)
 }
 
 /// Conservative concurrency for recursive scans. Parallel directory reads

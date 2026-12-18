@@ -449,6 +449,319 @@ fn recursive_totals_with_workers(
     t
 }
 
+/// An exact subtotal already known for a directory, offered to
+/// [`recursive_totals_incremental`] so it need not read that subtree again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownSubtotal {
+    pub totals: SubtreeTotals,
+    /// When it was measured (Unix seconds). A total built on it is only as
+    /// fresh as its oldest part.
+    pub computed_at_unix: i64,
+}
+
+/// The subtotal of one directory inside a walked subtree, worth caching so
+/// that opening the directory later answers without a walk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectorySubtotal {
+    pub path: PathBuf,
+    /// The directory's own mtime as its parent listed it, in Unix seconds:
+    /// the key a later visit validates the subtotal against.
+    pub mtime_unix: i64,
+    pub totals: SubtreeTotals,
+}
+
+/// Looks up the exact subtotal of the directory at a path, measured while
+/// the directory had the given mtime (Unix seconds).
+pub type KnownSubtotalLookup<'a> = &'a dyn Fn(&Path, i64) -> Option<KnownSubtotal>;
+
+/// How [`recursive_totals_incremental`] should walk.
+pub struct SubtreeWalkOptions<'a> {
+    /// Ambient work nobody is waiting on: at most two readers, below
+    /// interactive priority. `false` reads as fast as the volume allows.
+    pub background: bool,
+    /// How many directory levels below the root get a subtotal of their
+    /// own. Deeper directories are summed into their ancestor at this
+    /// depth, which bounds the walk's bookkeeping whatever the tree's size.
+    pub subtotal_depth: u8,
+    /// A subtotal is reported only for a directory holding at least this
+    /// many items (files and folders, recursively): a smaller one is read
+    /// again faster than a cache row is worth.
+    pub subtotal_min_items: u64,
+    /// The exact subtotal of the directory at this path, if one measured
+    /// while the directory had this mtime (Unix seconds) is known and
+    /// still trusted. Asked once per directory within `subtotal_depth`;
+    /// a hit is used as is and the directory is not read.
+    pub known: Option<KnownSubtotalLookup<'a>>,
+}
+
+/// What [`recursive_totals_incremental`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SubtreeWalk {
+    /// The whole subtree was read. `false` when the walk was cancelled
+    /// first: `totals` is then partial and must be discarded, while
+    /// `subtotals` still lists only directories read to the end.
+    pub complete: bool,
+    /// The root's totals, exactly what [`recursive_totals`] returns.
+    pub totals: SubtreeTotals,
+    /// No file with several hard links lies underneath, so these totals can
+    /// stand for the subtree inside a larger walk without counting a file
+    /// twice. A subtree holding such files is exact on its own only.
+    pub composable: bool,
+    /// The oldest measurement among reused subtotals, `None` when every
+    /// byte was read by this walk.
+    pub oldest_reused_unix: Option<i64>,
+    /// How many directories were answered by `known` instead of read.
+    pub reused: u64,
+    /// Subtotals of directories below the root, per the options. Each is
+    /// exact and composable, and belongs to a directory whose subtree was
+    /// read to the end, so the list is worth keeping even from a cancelled
+    /// walk. Reused directories are not repeated here.
+    pub subtotals: Vec<DirectorySubtotal>,
+}
+
+/// One directory waiting to be read, with the subtotal slot its contents
+/// are summed into.
+struct SubtotalDir {
+    path: PathBuf,
+    slot: u32,
+    depth: u8,
+}
+
+impl crate::directory_reader::DirectoryContext for SubtotalDir {
+    fn directory_path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// A subtotal slot: the root (slot 0) or a directory within
+/// `subtotal_depth` of it.
+struct SubtotalSlot {
+    parent: u32,
+    /// Leaf name, to rebuild the path of the few slots worth reporting.
+    name: std::ffi::OsString,
+    mtime_unix: Option<i64>,
+    totals: SubtreeTotals,
+    /// A file with several hard links lies underneath.
+    has_links: bool,
+    /// Answered by `known`: already cached, never reported again.
+    reused: bool,
+    /// What is still unread below: directories summed into this slot plus
+    /// child slots, each counted until it is read to the end. Zero means
+    /// the slot's total is final.
+    open: u32,
+}
+
+/// [`recursive_totals`] that also yields the subtotals of the directories
+/// it passes through and skips the ones whose subtotal is already known.
+/// The root's totals are identical to a plain walk's: a known subtotal is
+/// accepted only from a caller that vouches it is exact and composable, and
+/// a subtotal is reported only when no hard-linked file could make it differ
+/// from walking that directory alone.
+pub fn recursive_totals_incremental(
+    root: &Path,
+    cancel: &AtomicBool,
+    options: &SubtreeWalkOptions<'_>,
+) -> SubtreeWalk {
+    use crate::directory_reader::WalkPriority;
+
+    let (workers, priority) = if options.background {
+        (
+            crate::directory_reader::background_recursive_workers(root),
+            WalkPriority::Background,
+        )
+    } else {
+        (
+            crate::directory_reader::recommended_recursive_workers(root),
+            WalkPriority::User,
+        )
+    };
+    incremental_walk(root, cancel, options, workers, priority)
+}
+
+fn incremental_walk(
+    root: &Path,
+    cancel: &AtomicBool,
+    options: &SubtreeWalkOptions<'_>,
+    workers: usize,
+    priority: crate::directory_reader::WalkPriority,
+) -> SubtreeWalk {
+    use crate::directory_reader::DirectoryWalkEvent;
+
+    let root_dev = fs::symlink_metadata(root)
+        .ok()
+        .as_ref()
+        .and_then(file_identity)
+        .map(|(dev, _, _)| dev);
+    let mut seen_links: HashSet<(u64, u64)> = HashSet::new();
+    let mut slots = vec![SubtotalSlot {
+        parent: u32::MAX,
+        name: std::ffi::OsString::new(),
+        mtime_unix: None,
+        totals: SubtreeTotals::default(),
+        has_links: false,
+        reused: false,
+        open: 1,
+    }];
+    let mut oldest_reused: Option<i64> = None;
+    let mut reused = 0u64;
+    let initial = SubtotalDir {
+        path: root.to_path_buf(),
+        slot: 0,
+        depth: 0,
+    };
+    crate::directory_reader::walk_at(initial, cancel, workers, priority, |event| {
+        let (directory, entries) = match event {
+            DirectoryWalkEvent::Batch(directory, entries) => (directory, entries),
+            DirectoryWalkEvent::Done(directory, _) => {
+                // A directory read to the end closes its share of the slot,
+                // and a slot with nothing left open closes its share of its
+                // parent. Once `cancel` is set a reader may have stopped
+                // partway through and still reports Done, so nothing closes
+                // from then on: what stays open is simply not reported.
+                if !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    let mut index = directory.slot as usize;
+                    loop {
+                        slots[index].open = slots[index].open.saturating_sub(1);
+                        if slots[index].open != 0 || index == 0 {
+                            break;
+                        }
+                        index = slots[index].parent as usize;
+                    }
+                }
+                return Vec::new();
+            }
+            DirectoryWalkEvent::Started(_) => return Vec::new(),
+        };
+        let slot = directory.slot as usize;
+        let mut children = Vec::new();
+        for entry in entries {
+            if entry.is_symlink() {
+                continue;
+            }
+            if entry.is_dir() {
+                // Same rule as `recursive_totals`: never onto another
+                // filesystem, uncounted as well as unentered.
+                if entry.mount_point
+                    || matches!((entry.identity, root_dev), (Some((dev, _, _)), Some(root_dev)) if dev != root_dev)
+                {
+                    continue;
+                }
+                slots[slot].totals.dirs = slots[slot].totals.dirs.saturating_add(1);
+                if directory.depth >= options.subtotal_depth || slots.len() >= u32::MAX as usize {
+                    slots[slot].open += 1;
+                    children.push(SubtotalDir {
+                        path: entry.path,
+                        slot: directory.slot,
+                        depth: directory.depth,
+                    });
+                    continue;
+                }
+                let mtime_unix = entry
+                    .mtime
+                    .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64);
+                let known = mtime_unix
+                    .zip(options.known)
+                    .and_then(|(mtime, known)| known(&entry.path, mtime));
+                let child_slot = slots.len() as u32;
+                slots.push(SubtotalSlot {
+                    parent: directory.slot,
+                    name: entry.path.file_name().unwrap_or_default().to_os_string(),
+                    mtime_unix,
+                    totals: known.map(|k| k.totals).unwrap_or_default(),
+                    has_links: false,
+                    reused: known.is_some(),
+                    // Its own directory, unless the cache answered for it.
+                    open: u32::from(known.is_none()),
+                });
+                match known {
+                    Some(known) => {
+                        reused += 1;
+                        oldest_reused = Some(
+                            oldest_reused
+                                .map_or(known.computed_at_unix, |o| o.min(known.computed_at_unix)),
+                        );
+                    }
+                    None => {
+                        slots[slot].open += 1;
+                        children.push(SubtotalDir {
+                            path: entry.path,
+                            slot: child_slot,
+                            depth: directory.depth + 1,
+                        });
+                    }
+                }
+            } else {
+                // Hardlinks count once (cp -al trees, Homebrew Cellar).
+                if let Some((dev, ino, nlink)) = entry.identity {
+                    if nlink > 1 {
+                        slots[slot].has_links = true;
+                        if !seen_links.insert((dev, ino)) {
+                            continue;
+                        }
+                    }
+                }
+                let totals = &mut slots[slot].totals;
+                totals.files = totals.files.saturating_add(1);
+                totals.apparent = totals.apparent.saturating_add(entry.size);
+                totals.allocated = totals.allocated.saturating_add(entry.allocated);
+            }
+        }
+        children
+    });
+
+    // Fold every slot into its parent. A child's slot is always created
+    // after its parent's, so one reverse pass sees children first.
+    for index in (1..slots.len()).rev() {
+        let (totals, has_links, parent) = {
+            let slot = &slots[index];
+            (slot.totals, slot.has_links, slot.parent as usize)
+        };
+        let into = &mut slots[parent];
+        into.totals.apparent = into.totals.apparent.saturating_add(totals.apparent);
+        into.totals.allocated = into.totals.allocated.saturating_add(totals.allocated);
+        into.totals.files = into.totals.files.saturating_add(totals.files);
+        into.totals.dirs = into.totals.dirs.saturating_add(totals.dirs);
+        into.has_links |= has_links;
+    }
+
+    let mut subtotals = Vec::new();
+    for index in 1..slots.len() {
+        let slot = &slots[index];
+        let Some(mtime_unix) = slot.mtime_unix else {
+            continue;
+        };
+        if slot.open != 0
+            || slot.reused
+            || slot.has_links
+            || slot.totals.files.saturating_add(slot.totals.dirs) < options.subtotal_min_items
+        {
+            continue;
+        }
+        let mut names = vec![slot.name.as_os_str()];
+        let mut up = slot.parent as usize;
+        while up != 0 {
+            names.push(slots[up].name.as_os_str());
+            up = slots[up].parent as usize;
+        }
+        let mut path = root.to_path_buf();
+        path.extend(names.into_iter().rev());
+        subtotals.push(DirectorySubtotal {
+            path,
+            mtime_unix,
+            totals: slot.totals,
+        });
+    }
+    SubtreeWalk {
+        complete: slots[0].open == 0,
+        totals: slots[0].totals,
+        composable: !slots[0].has_links,
+        oldest_reused_unix: oldest_reused,
+        reused,
+        subtotals,
+    }
+}
+
 /// `(st_dev, st_ino, st_nlink)` on Unix; `None` where the identity
 /// triple isn't exposed (Windows would need `BY_HANDLE_FILE_INFORMATION`
 ///, opening a handle per file, which the OneDrive-hydration rule
@@ -680,6 +993,242 @@ mod tests {
         tree.apply_facts(&all);
         let layout = ferail_disk_usage::build_layout_node(&tree, root_id, 4);
         assert_eq!(layout.size_bytes, 60);
+    }
+
+    fn incremental(
+        root: &Path,
+        background: bool,
+        depth: u8,
+        min_items: u64,
+        known: Option<KnownSubtotalLookup<'_>>,
+    ) -> SubtreeWalk {
+        recursive_totals_incremental(
+            root,
+            &AtomicBool::new(false),
+            &SubtreeWalkOptions {
+                background,
+                subtotal_depth: depth,
+                subtotal_min_items: min_items,
+                known,
+            },
+        )
+    }
+
+    fn dir_mtime(path: &Path) -> i64 {
+        fs::metadata(path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+
+    #[test]
+    fn incremental_matches_the_plain_walk_and_reports_subtotals() {
+        let tmp = fixture();
+        let root = tmp.path();
+        let plain = recursive_totals(root, &AtomicBool::new(false));
+        // Both priorities read the same tree to the same totals.
+        for background in [false, true] {
+            let walk = incremental(root, background, 4, 1, None);
+            assert!(walk.complete);
+            assert_eq!(walk.totals, plain);
+            assert!(walk.composable);
+            assert_eq!(walk.reused, 0);
+            assert_eq!(walk.oldest_reused_unix, None);
+            assert_eq!(
+                walk.subtotals,
+                vec![DirectorySubtotal {
+                    path: root.join("sub"),
+                    mtime_unix: dir_mtime(&root.join("sub")),
+                    totals: SubtreeTotals {
+                        apparent: 50,
+                        allocated: walk.subtotals[0].totals.allocated,
+                        files: 2,
+                        dirs: 0,
+                    },
+                }]
+            );
+        }
+        // Below the size worth a cache row, or with no subtotal depth,
+        // the totals are unchanged and nothing is reported.
+        assert!(incremental(root, false, 4, 3, None).subtotals.is_empty());
+        let flat = incremental(root, false, 0, 1, None);
+        assert_eq!(flat.totals, plain);
+        assert!(flat.subtotals.is_empty());
+    }
+
+    #[test]
+    fn incremental_uses_a_known_subtotal_instead_of_reading() {
+        let tmp = fixture();
+        let root = tmp.path();
+        let sub = root.join("sub");
+        let sub_mtime = dir_mtime(&sub);
+        // Deliberately not what is on disk: proof the directory was not read.
+        let vouched = SubtreeTotals {
+            apparent: 1_000,
+            allocated: 4_096,
+            files: 7,
+            dirs: 2,
+        };
+        let known = |path: &Path, mtime: i64| {
+            (path == sub && mtime == sub_mtime).then_some(KnownSubtotal {
+                totals: vouched,
+                computed_at_unix: 42,
+            })
+        };
+        let walk = incremental(root, false, 4, 1, Some(&known));
+        assert_eq!(walk.totals.apparent, 10 + 1_000);
+        assert_eq!(walk.totals.files, 1 + 7);
+        assert_eq!(walk.totals.dirs, 1 + 2);
+        assert_eq!(walk.reused, 1);
+        assert_eq!(walk.oldest_reused_unix, Some(42));
+        assert!(walk.subtotals.is_empty(), "a reused subtotal is already cached");
+    }
+
+    #[test]
+    fn incremental_folds_directories_past_the_depth_into_their_ancestor() {
+        let tmp = tempdir_lite::TempDir::new("dudepth").expect("tmpdir");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("x/y/z")).unwrap();
+        File::create(root.join("x/y/z/deep.bin"))
+            .unwrap()
+            .write_all(&[0u8; 7])
+            .unwrap();
+        let walk = incremental(root, false, 1, 1, None);
+        assert_eq!((walk.totals.apparent, walk.totals.files, walk.totals.dirs), (7, 1, 3));
+        assert_eq!(walk.subtotals.len(), 1);
+        assert_eq!(walk.subtotals[0].path, root.join("x"));
+        let x = walk.subtotals[0].totals;
+        assert_eq!((x.apparent, x.files, x.dirs), (7, 1, 2));
+        // Two levels: `x` and `x/y`, each with its own exact subtotal.
+        let paths: Vec<PathBuf> = incremental(root, false, 2, 1, None)
+            .subtotals
+            .into_iter()
+            .map(|s| s.path)
+            .collect();
+        assert_eq!(paths, vec![root.join("x"), root.join("x/y")]);
+    }
+
+    /// A cancelled walk keeps the subtotals of the directories it read to
+    /// the end and nothing else. Read on the calling thread, breadth
+    /// first, the order is fixed: `done` is read in full on the level
+    /// before `trigger` is discovered, and discovering it cancels.
+    #[test]
+    fn a_cancelled_walk_keeps_only_subtotals_read_to_the_end() {
+        let tmp = tempdir_lite::TempDir::new("ducancel").expect("tmpdir");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("done")).unwrap();
+        fs::create_dir_all(root.join("slow/mid/trigger")).unwrap();
+        for (file, len) in [("done/d.bin", 5), ("slow/s.bin", 7), ("slow/mid/trigger/t.bin", 9)] {
+            File::create(root.join(file))
+                .unwrap()
+                .write_all(&vec![0u8; len])
+                .unwrap();
+        }
+        let cancel = AtomicBool::new(false);
+        let trigger = root.join("slow/mid/trigger");
+        let cancel_at_trigger = |path: &Path, _mtime: i64| {
+            if path == trigger {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            None
+        };
+        let walk = incremental_walk(
+            root,
+            &cancel,
+            &SubtreeWalkOptions {
+                background: false,
+                subtotal_depth: 4,
+                subtotal_min_items: 1,
+                known: Some(&cancel_at_trigger),
+            },
+            1,
+            crate::directory_reader::WalkPriority::User,
+        );
+        assert!(!walk.complete);
+        let kept: Vec<(PathBuf, u64)> = walk
+            .subtotals
+            .iter()
+            .map(|s| (s.path.clone(), s.totals.apparent))
+            .collect();
+        assert_eq!(kept, vec![(root.join("done"), 5)]);
+    }
+
+    /// The same promise on the threaded, depth-first background walk,
+    /// whatever order its readers take: every subtotal a cancelled walk
+    /// reports is what walking that directory alone gives.
+    #[test]
+    fn a_cancelled_background_walk_reports_only_exact_subtotals() {
+        let tmp = tempdir_lite::TempDir::new("dubgcancel").expect("tmpdir");
+        let root = tmp.path();
+        for branch in 0..6 {
+            for leaf in 0..4 {
+                let dir = root.join(format!("b{branch}/l{leaf}"));
+                fs::create_dir_all(&dir).unwrap();
+                for file in 0..3 {
+                    File::create(dir.join(format!("f{file}")))
+                        .unwrap()
+                        .write_all(&[0u8; 11])
+                        .unwrap();
+                }
+            }
+        }
+        for stop_after in [1usize, 5, 12, 20] {
+            let cancel = AtomicBool::new(false);
+            let asked = std::cell::Cell::new(0usize);
+            let cancel_later = |_path: &Path, _mtime: i64| {
+                asked.set(asked.get() + 1);
+                if asked.get() >= stop_after {
+                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                None
+            };
+            let walk = recursive_totals_incremental(
+                root,
+                &cancel,
+                &SubtreeWalkOptions {
+                    background: true,
+                    subtotal_depth: 4,
+                    subtotal_min_items: 1,
+                    known: Some(&cancel_later),
+                },
+            );
+            assert!(!walk.complete);
+            for sub in &walk.subtotals {
+                assert_eq!(
+                    sub.totals,
+                    recursive_totals(&sub.path, &AtomicBool::new(false)),
+                    "{} after {stop_after} lookups",
+                    sub.path.display()
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn incremental_never_reports_a_subtotal_a_hard_link_could_skew() {
+        // The same file under two directories counts once in the root, so
+        // one of the two directories is summed short of what walking it
+        // alone would give. Neither may be cached as a subtotal, and the
+        // root is exact but not reusable inside a larger walk.
+        let tmp = fixture();
+        let root = tmp.path();
+        fs::create_dir(root.join("other")).unwrap();
+        fs::hard_link(root.join("sub/b.txt"), root.join("other/b-link.txt")).unwrap();
+        fs::create_dir(root.join("plain")).unwrap();
+        File::create(root.join("plain/p.bin"))
+            .unwrap()
+            .write_all(&[0u8; 5])
+            .unwrap();
+        let walk = incremental(root, false, 4, 1, None);
+        assert_eq!(walk.totals, recursive_totals(root, &AtomicBool::new(false)));
+        assert_eq!(walk.totals.apparent, 65);
+        assert!(!walk.composable);
+        let paths: Vec<PathBuf> = walk.subtotals.iter().map(|s| s.path.clone()).collect();
+        assert_eq!(paths, vec![root.join("plain")]);
     }
 
     #[test]

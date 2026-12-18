@@ -213,6 +213,11 @@ pub struct FolderSizeRecord {
     /// this never surfaces (see [`DB_VERSION`]).
     pub file_count: u64,
     pub dir_count: u64,
+    /// The subtree holds no file with several hard links, so this row can
+    /// stand for the folder inside a larger walk without counting a file
+    /// twice. `false` for rows written before the column existed and for
+    /// subtrees with hard links: those are exact on their own only.
+    pub composable: bool,
 }
 
 /// One folder of a Disk Usage scan summary (`du_history`).
@@ -326,7 +331,8 @@ const EPHEMERAL_SCHEMA: &str = r#"
         size INTEGER NOT NULL,
         computed_at_unix INTEGER NOT NULL,
         file_count INTEGER NOT NULL DEFAULT 0,
-        dir_count INTEGER NOT NULL DEFAULT 0
+        dir_count INTEGER NOT NULL DEFAULT 0,
+        composable INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS temp.folder_usage (
         folder_path TEXT PRIMARY KEY,
@@ -348,6 +354,18 @@ const EPHEMERAL_SCHEMA: &str = r#"
         PRIMARY KEY (root, taken_at_unix, path)
     );
 "#;
+
+fn folder_size_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FolderSizeRecord> {
+    Ok(FolderSizeRecord {
+        path: row.get(0)?,
+        mtime_unix: row.get(1)?,
+        size: row.get::<_, i64>(2)? as u64,
+        computed_at_unix: row.get(3)?,
+        file_count: row.get::<_, i64>(4)? as u64,
+        dir_count: row.get::<_, i64>(5)? as u64,
+        composable: row.get::<_, i64>(6)? != 0,
+    })
+}
 
 impl MetadataDb {
     /// Open or create the database at `path`. If the on-disk schema
@@ -616,7 +634,8 @@ impl MetadataDb {
                 size INTEGER NOT NULL,
                 computed_at_unix INTEGER NOT NULL,
                 file_count INTEGER NOT NULL DEFAULT 0,
-                dir_count INTEGER NOT NULL DEFAULT 0
+                dir_count INTEGER NOT NULL DEFAULT 0,
+                composable INTEGER NOT NULL DEFAULT 0
             );
 
             -- Ant Trail folder-usage. `score` is computed at read time
@@ -742,6 +761,21 @@ impl MetadataDb {
                 [],
             );
             let _ = self.conn.execute("DELETE FROM folder_sizes", []);
+        }
+        // `folder_sizes.composable`: additive, and deliberately without a
+        // DB_VERSION bump. A build that predates the column writes its rows
+        // through an explicit column list, which leaves the default 0
+        // ("not known to be reusable inside a larger walk"): the safe
+        // reading, so both builds can share one database.
+        let has_composable = self
+            .conn
+            .prepare("SELECT composable FROM folder_sizes LIMIT 0")
+            .is_ok();
+        if !has_composable {
+            let _ = self.conn.execute(
+                "ALTER TABLE folder_sizes ADD COLUMN composable INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
         }
         // v5 → v6: the hash's own key. Probe, add, and key every existing
         // hash to its row, which is what it was valid against until now.
@@ -1182,19 +1216,10 @@ impl MetadataDb {
     /// the row is still valid.
     pub fn get_folder_size(&self, path: &str) -> Result<Option<FolderSizeRecord>> {
         let mut stmt = self.conn.prepare(
-            "SELECT path, mtime_unix, size, computed_at_unix, file_count, dir_count \
+            "SELECT path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable \
              FROM folder_sizes WHERE path = ?1",
         )?;
-        match stmt.query_row(params![path], |row| {
-            Ok(FolderSizeRecord {
-                path: row.get(0)?,
-                mtime_unix: row.get(1)?,
-                size: row.get::<_, i64>(2)? as u64,
-                computed_at_unix: row.get(3)?,
-                file_count: row.get::<_, i64>(4)? as u64,
-                dir_count: row.get::<_, i64>(5)? as u64,
-            })
-        }) {
+        match stmt.query_row(params![path], folder_size_from_row) {
             Ok(r) => Ok(Some(r)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.into()),
@@ -1209,8 +1234,8 @@ impl MetadataDb {
         }
         self.conn.execute(
             "INSERT OR REPLACE INTO folder_sizes \
-               (path, mtime_unix, size, computed_at_unix, file_count, dir_count) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+               (path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 rec.path,
                 rec.mtime_unix,
@@ -1218,9 +1243,54 @@ impl MetadataDb {
                 rec.computed_at_unix,
                 rec.file_count as i64,
                 rec.dir_count as i64,
+                rec.composable as i64,
             ],
         )?;
         Ok(())
+    }
+
+    /// Upsert a batch of folder-size rows in ONE transaction: a walk that
+    /// also yields its subdirectories' subtotals writes them together.
+    pub fn upsert_folder_sizes(&self, recs: &[FolderSizeRecord]) -> Result<()> {
+        if recs.is_empty() {
+            return Ok(());
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        for rec in recs {
+            if let Err(e) = self.upsert_folder_size(rec) {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                return Err(e);
+            }
+        }
+        self.conn.execute_batch("COMMIT")?;
+        Ok(())
+    }
+
+    /// Every composable row strictly below the directory `dir`, in one
+    /// range scan of the primary key: what a walk of `dir` may reuse
+    /// instead of reading again. The caller still checks each row's mtime
+    /// and age.
+    pub fn composable_folder_sizes_under(&self, dir: &str) -> Result<Vec<FolderSizeRecord>> {
+        let sep = std::path::MAIN_SEPARATOR;
+        let mut lower = dir.to_string();
+        if !lower.ends_with(sep) {
+            lower.push(sep);
+        }
+        // The prefix with its last character bumped by one: the first
+        // string that no longer starts with the prefix.
+        let mut upper = lower.clone();
+        upper.pop();
+        upper.push(char::from_u32(sep as u32 + 1).unwrap_or(sep));
+        let mut stmt = self.conn.prepare(
+            "SELECT path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable \
+             FROM folder_sizes WHERE path >= ?1 AND path < ?2 AND composable = 1",
+        )?;
+        let rows = stmt.query_map(params![lower, upper], folder_size_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     /// Drop the cached size for exactly `path`. Used to invalidate
@@ -1877,6 +1947,7 @@ mod tests {
             computed_at_unix: 100,
             file_count: 7,
             dir_count: 2,
+            composable: false,
         })
         .unwrap();
         let r = db.get_folder_size("/dir").unwrap().unwrap();
@@ -1893,6 +1964,7 @@ mod tests {
             computed_at_unix: 200,
             file_count: 1,
             dir_count: 0,
+            composable: false,
         })
         .unwrap();
         let r = db.get_folder_size("/dir").unwrap().unwrap();
@@ -1912,6 +1984,7 @@ mod tests {
             computed_at_unix: 100,
             file_count: 3,
             dir_count: 1,
+            composable: false,
         })
         .unwrap();
         assert!(db.get_folder_size("/dir").unwrap().is_some());
@@ -1931,6 +2004,7 @@ mod tests {
             computed_at_unix: 100,
             file_count: 0,
             dir_count: 0,
+            composable: false,
         })
         .unwrap();
         db.reset(ResetScope::Caches).unwrap();
@@ -2433,6 +2507,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn composable_rows_under_a_directory_come_back_in_one_range() {
+        let db = MetadataDb::in_memory().unwrap();
+        let row = |path: &str, composable: bool| FolderSizeRecord {
+            composable,
+            ..folder_row(path)
+        };
+        db.upsert_folder_sizes(&[
+            row("/vol/big", true),
+            row("/vol/big/a", true),
+            row("/vol/big/a/deep", true),
+            row("/vol/big/linked", false),
+            row("/vol/big-other/x", true),
+            row("/vol/bigger", true),
+            row("/vol/b", true),
+        ])
+        .unwrap();
+        let mut under: Vec<String> = db
+            .composable_folder_sizes_under("/vol/big")
+            .unwrap()
+            .into_iter()
+            .map(|r| r.path)
+            .collect();
+        under.sort();
+        // Strictly below, composable only, and no sibling sharing the prefix.
+        assert_eq!(under, vec!["/vol/big/a", "/vol/big/a/deep"]);
+        assert!(db.get_folder_size("/vol/big/a").unwrap().unwrap().composable);
+        assert!(!db.get_folder_size("/vol/big/linked").unwrap().unwrap().composable);
+        // The filesystem root is its own separator.
+        assert_eq!(db.composable_folder_sizes_under("/").unwrap().len(), 6);
+    }
+
     fn folder_row(path: &str) -> FolderSizeRecord {
         FolderSizeRecord {
             path: path.into(),
@@ -2441,6 +2547,7 @@ mod tests {
             computed_at_unix: 1,
             file_count: 0,
             dir_count: 0,
+            composable: false,
         }
     }
 
