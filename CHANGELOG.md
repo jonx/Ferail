@@ -8,6 +8,10 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **French and Polish wording.** Three French settings descriptions still
+  said *Off* or *Blank* in English, and several French and Polish sentences
+  used a long dash where the rest of the app uses ordinary punctuation.
+
 - **You choose how long a folder size is trusted.** Settings, Performance,
   *Trust folder sizes for*: one minute, ten minutes (as before), one hour,
   eight hours or one day. A longer time means fewer re-measurements, at the
