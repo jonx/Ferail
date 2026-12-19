@@ -254,7 +254,7 @@ pub fn gather(path: &Path, known_size: Option<u64>) -> EntryInfo {
         crate::i18n::tr_dyn(&kind).to_string(),
     );
     if let Some(uti) = sh.uti.clone() {
-        general = general.text_if(tr!("Type").to_string(), uti);
+        general = general.text_if(tr!("Content type").to_string(), uti);
     }
     match target {
         InfoTarget::File => {

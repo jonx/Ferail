@@ -8,6 +8,11 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Get Info no longer shows two rows with the same label.** On macOS the
+  row holding the system type identifier (`public.jpeg`) was called *Type*,
+  which French and Italian translate like *Kind*, the row just above it. It
+  is now *Content type*.
+
 - **Disk Usage: the bottom of the map is no longer cut off, and every
   selected duplicate is outlined.** When the header took two lines, on a
   narrower window or with the duplicates or changes line showing, the map
