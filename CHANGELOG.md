@@ -8,6 +8,8 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+## 0.8.3 - 2026-12-19
+
 - **Saved searches: keep a search in the sidebar, and it keeps itself up to
   date.** Run a search, then press the bookmark button beside *Close
   results* (or **Save Search…** in the View menu and the command palette)

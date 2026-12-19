@@ -1,39 +1,50 @@
-# Ferail 0.8.2 - Safer file operations and a more responsive viewer
+# Ferail 0.8.3 - Saved searches and Disk Usage navigation
 
-## Changes in 0.8.2
+## Changes in 0.8.3
 
-- **Safer file operations.** Replace prepares the new item before retiring the
-  old one. Cross-volume moves check the source tree again before cleanup.
-  Renames refuse occupied destinations and Undo checks copied items for changes.
-- **Editor recovery.** Text and image saves sync a private recovery copy
-  before rewriting the open original. APFS deduplication checks the actual
-  clone against the target before replacement.
-- **Privacy.** Exclusions apply to saved tabs and the last folder immediately.
-  Names with line breaks or trailing spaces survive a restart. Leaving Similar
-  Images releases its index and cancels pending regrouping.
-- **Large folders and media.** Faster conflict checks, background column sorts
-  for large lists, shared drag selections and bounded file event queues.
-  The viewer protects the displayed image, limits queued work and runs the
-  optional mpv player on a dedicated thread.
-- **Archives and metadata.** Updated ZIP, 7z, SQLite and network dependencies.
-
-## Also included since 0.8.0
-
-- **Paste from History** recalls the last ten copies and cuts made in Ferail.
-  Use Cmd+Shift+V to pick one. Privacy settings control how long entries
-  stay in memory.
-- **Open With** works on a selection of files. Error reports give more
-  detail about failed operations.
-- **Verify Integrity** keeps the recorded checksum when you browse past
-  an edited file, so the next check can report the change.
+- **Saved searches.** Run a search, press the bookmark button in the results
+  header (or **Save Search…** in the View menu) and name it. It joins your
+  Favorites with a magnifier icon; a click runs it again in the folder it was
+  saved in. While it is in front, Ferail checks it again in the background at
+  low priority and the header says how fresh the list is. The list changes
+  only when a file appeared, left or changed, and keeps your sort, scroll
+  position and selection.
+- **Search.** A search no longer comes back empty in a folder Spotlight does
+  not cover, such as temporary folders, `.noindex` trees and volumes without
+  an index: an empty Spotlight answer is confirmed by reading the folder.
+  Refresh on search results runs the search again.
+- **Disk Usage.** Any folder can become the base of the map: double-click it,
+  or select it and press Enter. The header shows the path back up, and zooming
+  never rescans. Very large trees stay light because tiles too thin to see are
+  no longer drawn. A selected folder shows its real size, the bottom of the
+  map is no longer cut off, and every selected duplicate is outlined.
+- **Folder sizes.** The automatic measurement runs quietly in the background
+  at about a sixth of the processor load, one at a time. A folder measured
+  once is not measured again when you browse into it and back. A new setting,
+  Performance, *Trust folder sizes for*, sets how long a size is kept, from
+  one minute to one day.
+- **Remove Location Data.** A new command erases where a photo was taken from
+  JPEG and TIFF files, on one file or a whole folder, without rewriting or
+  recompressing the picture.
+- **Get Info.** Rename a file from the top of the window. On macOS the row
+  holding the system type identifier is called *Content type*.
+- **Also.** *Show in Sidebar* unfolds the sidebar tree to the selected folder.
+  The icon grid shows Git marks and Compare Folders colours. Eighteen more
+  commands run from the command palette. Tagging several files at once adds
+  the tag to the files that lack it instead of swapping it. French and Polish
+  wording fixes.
 
 ## Before updating
 
-- Older builds cannot read the new session paths and exclusions. If you
-  downgrade, check your privacy settings before browsing. Older metadata
-  schemas can also require the cache to be rebuilt.
-- Undo may decline to remove an item after it has changed. Check both
-  locations if a move reports a change while copying.
-- Very large images can fall back to a system preview when permitted.
+- Remove Location Data cannot be undone. It handles JPEG and TIFF only: maker
+  notes, HEIC, RAW and video are left as they are.
+- A saved search is checked in the background only while its tab is in front
+  in the active window. A list of more than 200.000 results is not checked by
+  itself, and a saved-search tab is not reopened with the session.
+- When Spotlight finds some files but misses others in a folder it skips,
+  only the built-in engine (Settings, Search & Duplicates) sees them all.
+- Older builds keep saved searches in Favorites but cannot run them.
+- On Windows a folder's own size is remembered, but opening one of its
+  subfolders measures that subfolder again.
 - The Windows installer and portable build are unsigned. The macOS disk
   image uses Developer ID signing and Apple notarization.
