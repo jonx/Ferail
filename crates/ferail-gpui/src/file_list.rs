@@ -4217,6 +4217,14 @@ impl TableDelegate for FileListDelegate {
             Box::new(RevealInFinder),
         );
         if show_single_only {
+            // One place in the tree: a single target.
+            plan = plan.action(
+                ids::REVEAL_IN_TREE,
+                tr!("Show in Sidebar"),
+                Box::new(crate::shell::RevealInTree),
+            );
+        }
+        if show_single_only {
             // SingleOnly: copying one path is the row action; copying many
             // joined paths is a deliberate, separate gesture, so this hides
             // past a single target rather than silently concatenating.

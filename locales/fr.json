@@ -1317,6 +1317,7 @@
     "Show hidden files": "Afficher les fichiers cachés",
     "Show in Ferail": "Afficher dans Ferail",
     "Show in Folder": "Afficher dans le dossier",
+    "Show in Sidebar": "Afficher dans l’arborescence",
     "Show installed Windows Subsystem for Linux distributions in the sidebar. Disabled by default; when disabled Ferail does not discover or start WSL distributions.": "Afficher dans la barre latérale les distributions installées du Sous-système Windows pour Linux. Désactivé par défaut ; lorsque cette option est désactivée, Ferail ne recherche ni ne démarre aucune distribution WSL.",
     "Show largest-files panel": "Afficher le panneau des fichiers les plus volumineux",
     "Show matching files only": "Afficher uniquement les fichiers correspondants",

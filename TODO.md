@@ -139,7 +139,9 @@ Net-new, but each sits on plumbing that already exists.
   `ring` tokens) so tabs, breadcrumbs, rows, grid and sidebar read as one.
 - Add sidebar collapse-to-icons and narrow-window behaviour; give the sidebar a
   keyboard focus region (this also unblocks Favorites arrow-key navigation).
-- Add a "Reveal in Browse" file-list context action.
+- Show in Sidebar unfurls and highlights the tree row but does not scroll
+  the sidebar to it: a row below the visible part of a long sidebar has to
+  be scrolled to by hand. Needs a scroll handle on the sidebar's body.
 - More Finder-style sidebar roots: a dedicated Network browse root, and
   splitting Volumes into Internal / External / Network sections.
 - Breadcrumb completion polish: inline segment-mode filtering.

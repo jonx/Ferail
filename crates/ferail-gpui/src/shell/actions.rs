@@ -94,6 +94,9 @@ actions!(
         /// Cmd+Shift+V: pick one of the recent copies or cuts to paste.
         PasteFromHistory,
         RevealInFinder,
+        /// Unfurl the sidebar tree to the selected folder (or the folder
+        /// holding the selected file) and highlight it.
+        RevealInTree,
         FocusFilter,
         ClearFilter,
         NewFolder,

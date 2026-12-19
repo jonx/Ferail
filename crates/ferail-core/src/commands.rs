@@ -417,6 +417,13 @@ const CATALOGUE: &[CommandSpec] = &[
         category: Category::File,
         shortcuts: &[Shortcut::primary_alt("R")],
     },
+    // Unfurl the sidebar tree to the selected folder and highlight it.
+    CommandSpec {
+        id: CommandId("file.reveal_in_tree"),
+        title: msgid!("Show in Sidebar"),
+        category: Category::File,
+        shortcuts: &[],
+    },
     CommandSpec {
         id: CommandId("file.refresh"),
         title: msgid!("Refresh"),

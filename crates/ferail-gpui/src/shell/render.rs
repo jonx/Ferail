@@ -281,7 +281,7 @@ impl Shell {
             guides: Vec::new(),
             is_expandable: true,
             is_expanded,
-            is_active: home == current,
+            is_active: self.tree_row_active(&home, &current),
             capacity: None,
             icon: TreeRowIcon::Folder,
             favorited,
@@ -589,7 +589,7 @@ impl Shell {
                 guides: Vec::new(),
                 is_expandable: true,
                 is_expanded,
-                is_active: path == current,
+                is_active: self.tree_row_active(&path, &current),
                 capacity: volume.capacity,
                 icon: if volume.is_network {
                     TreeRowIcon::Network
@@ -749,7 +749,7 @@ impl Shell {
                 guides,
                 is_expandable: child.has_subdirs,
                 is_expanded,
-                is_active: child.path == current,
+                is_active: self.tree_row_active(&child.path, &current),
                 capacity: None,
                 icon: TreeRowIcon::Folder,
                 favorited,
@@ -5265,6 +5265,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_paste_from_history))
             .on_action(cx.listener(Self::on_open_terminal_here))
             .on_action(cx.listener(Self::on_reveal_in_finder))
+            .on_action(cx.listener(Self::on_reveal_in_tree))
             .on_action(cx.listener(Self::on_move_to_trash))
             .on_action(cx.listener(Self::on_delete_immediately))
             .on_action(cx.listener(Self::on_empty_trash))

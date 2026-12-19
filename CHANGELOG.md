@@ -8,6 +8,12 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Show in Sidebar.** A new command in the file context menu and the
+  palette unfolds the sidebar tree down to the selected folder, or to the
+  folder holding the selected file, and highlights it. Useful from a search
+  result or a deep folder, to see where it sits. The sidebar does not scroll
+  to the row by itself.
+
 - **Git marks and Compare Folders colours in the icon grid.** Both were
   shown in the list only. A grid cell now carries its Git letter (or the dot
   of a folder with changes inside) in the corner of its icon, and Compare

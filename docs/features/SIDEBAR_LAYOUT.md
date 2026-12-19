@@ -38,6 +38,14 @@ without expanding or deleting anything.
 The model contains no file paths and performs no filesystem work during
 rendering or drag/drop.
 
+**Show in Sidebar** (`file.reveal_in_tree`, file context menu and palette)
+unfurls the tree to the selected folder, or to the folder holding the
+selected file: `Shell::reveal_path_in_tree` expands every ancestor and loads
+their children on the background executor. The row is highlighted like the
+current folder's until the tab navigates (`Shell::tree_revealed`). Browse
+shows a folder under home; anything else appears under Volumes. A collapsed
+section, or a sidebar reduced to icons, is opened first.
+
 ## Acceptance
 
 - Cycle density repeatedly after resizing normal mode; normal must return to

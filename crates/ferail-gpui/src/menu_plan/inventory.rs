@@ -61,6 +61,7 @@ const FILE_ROW: &[Item] = &[
     E(ids::SLIDESHOW_FROM_HERE),
     S,
     E(ids::REVEAL),
+    E(ids::REVEAL_IN_TREE),
     E(ids::COPY_PATH),
     E(ids::GENERATE_SHA256),
     E(ids::VERIFY_CHECKSUMS),

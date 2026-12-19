@@ -1157,6 +1157,10 @@ pub struct Shell {
     /// currently expanded. Updated on caret-click and by the
     /// `--expand <path>` CLI flag (which walks the path's ancestors).
     pub expanded: HashSet<PathBuf>,
+    /// The folder Show in Sidebar last unfurled the tree to, with the folder
+    /// the tab was showing then. Its tree row is highlighted like the
+    /// current folder's until the tab navigates.
+    pub tree_revealed: Option<(PathBuf, PathBuf)>,
     /// Cached direct-children of any path that's ever been expanded.
     /// Folders only (the tree shows hierarchy; files live in the
     /// main pane). Once cached, re-expand is instant; collapsing a
@@ -2361,6 +2365,7 @@ impl Shell {
             fav_removing: HashSet::new(),
             menu_bar,
             expanded: HashSet::new(),
+            tree_revealed: None,
             tree_children: HashMap::new(),
             dock: None,
             dock_ns_view: 0,
@@ -8680,11 +8685,57 @@ impl Shell {
         .detach();
     }
 
-    /// Expand `path` and every ancestor in the tree. Used by the
-    /// `--expand <path>` CLI flag to reveal a path with the
-    /// surrounding hierarchy unfurled. Each directory's children
-    /// are also enumerated into
-    /// `tree_children` so the first frame already has them.
+    /// Whether the tree row for `path` is highlighted: the folder on
+    /// screen, or the one Show in Sidebar pointed at while the tab has not
+    /// moved since.
+    pub(crate) fn tree_row_active(&self, path: &Path, current: &Path) -> bool {
+        path == current
+            || self
+                .tree_revealed
+                .as_ref()
+                .is_some_and(|(revealed, at)| revealed == path && at == current)
+    }
+
+    /// Show in Sidebar: unfurl the sidebar tree down to the selected
+    /// folder (or to the folder holding the selected file) and highlight
+    /// it. Opens the section that shows it, and the sidebar itself when it
+    /// is reduced to icons. Children load off the UI thread.
+    pub(crate) fn on_reveal_in_tree(
+        &mut self,
+        _: &RevealInTree,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::trail::command("Show in Sidebar");
+        let current = self.active_tab().current_dir.clone();
+        let target = match self.action_entries_visible_order(cx).into_iter().next() {
+            Some((_, entry, path)) if matches!(entry.kind, EntryKind::Directory) => path,
+            Some((_, _, path)) => path.parent().map(Path::to_path_buf).unwrap_or(current.clone()),
+            None => current.clone(),
+        };
+        use crate::sidebar_layout::SidebarSection;
+        // Browse shows the home folder's tree; everything is under Volumes.
+        let section = if crate::sidebar_layout::browse_enabled(cx) && target.starts_with(home_dir())
+        {
+            SidebarSection::Browse
+        } else {
+            SidebarSection::Volumes
+        };
+        if self.sidebar_layout.is_collapsed(section) {
+            self.toggle_sidebar_section(section, cx);
+        }
+        if self.sidebar_collapsed {
+            self.cycle_sidebar_size(cx);
+        }
+        self.reveal_path_in_tree(&target, cx);
+        self.tree_revealed = Some((target, current));
+        cx.notify();
+    }
+
+    /// Expand `path` and every ancestor in the tree. Used by Show in
+    /// Sidebar and the `--expand <path>` CLI flag to reveal a path with
+    /// the surrounding hierarchy unfurled. Each directory's children are
+    /// loaded into `tree_children` on the background executor.
     pub fn reveal_path_in_tree(&mut self, path: &Path, cx: &mut Context<Self>) {
         let mut chain: Vec<PathBuf> = vec![path.to_path_buf()];
         let mut cur = path.parent().map(|p| p.to_path_buf());

@@ -29,6 +29,7 @@ pub(crate) const EDIT_IMAGE: CommandId = CommandId("file.edit_image");
 pub(crate) const GET_INFO: CommandId = CommandId("file.get_info");
 pub(crate) const QUICK_LOOK: CommandId = CommandId("file.quick_look");
 pub(crate) const REVEAL: CommandId = CommandId("file.reveal_in_finder");
+pub(crate) const REVEAL_IN_TREE: CommandId = CommandId("file.reveal_in_tree");
 pub(crate) const COPY_PATH: CommandId = CommandId("file.copy_path");
 pub(crate) const GENERATE_SHA256: CommandId = CommandId("file.generate_sha256");
 pub(crate) const VERIFY_CHECKSUMS: CommandId = CommandId("file.verify_checksums");
@@ -116,7 +117,7 @@ const MENU_ONLY: [CommandId; 9] = [
 
 /// Every id this module declares, for the checks below.
 #[cfg(test)]
-const ALL: [CommandId; 40] = [
+const ALL: [CommandId; 41] = [
     OPEN,
     OPEN_IN_NEW_TAB,
     EDIT,
@@ -124,6 +125,7 @@ const ALL: [CommandId; 40] = [
     GET_INFO,
     QUICK_LOOK,
     REVEAL,
+    REVEAL_IN_TREE,
     COPY_PATH,
     GENERATE_SHA256,
     VERIFY_CHECKSUMS,
