@@ -8,6 +8,11 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Git marks and Compare Folders colours in the icon grid.** Both were
+  shown in the list only. A grid cell now carries its Git letter (or the dot
+  of a folder with changes inside) in the corner of its icon, and Compare
+  Folders tints grid cells blue, amber or green like list rows.
+
 - **Eighteen more commands run from the command palette.** They were listed
   but greyed out: the three themes, About, Check for Updates, New Window,
   Cut, Close Results, Private Mode, the sidebar size and order, Open

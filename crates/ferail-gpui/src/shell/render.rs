@@ -1275,6 +1275,14 @@ impl Shell {
             // selected path, and probe the image caches again.
             let sel_drag = can_begin_drag.then(|| del.drag_snapshot(app)).flatten();
 
+            // Compare Folders tints and Git marks, from the same
+            // row-parallel caches the list reads (render-only lookups).
+            // (A clone of the shared handle: it must not hold `app` borrowed
+            // past the cells, where the closure defers work on it.)
+            let compare_marks = del.compare_marks.clone();
+            let git_on = adorn_visible && crate::git_status::enabled(app) && !del.git_marks.is_empty();
+            let badge_bg = app.theme().background.opacity(0.88);
+
             let (row_lo, row_hi) = (row_range.start, row_range.end);
             let mut out: Vec<gpui::AnyElement> = Vec::with_capacity(row_range.len());
             for grid_row in row_range {
@@ -1360,6 +1368,21 @@ impl Shell {
                     } else {
                         SmallVec::new()
                     };
+
+                    // Compare Folders verdict: the list row's wash, behind
+                    // the cell.
+                    let compare_bg = compare_marks
+                        .as_ref()
+                        .and_then(|marks| marks.borrow().get(&entry.name).copied())
+                        .and_then(|state| crate::shell::compare_tint(state, app));
+                    // Git state: the list column's letter (a dot for a
+                    // folder summarising its contents), in the slot's
+                    // bottom-right corner.
+                    let git_badge = (git_on && !is_editing)
+                        .then(|| del.git_marks.get(i).copied())
+                        .flatten()
+                        .filter(|cell| !cell.is_clean())
+                        .map(|cell| (cell, crate::file_list::git_mark_color(cell.mark, app)));
 
                     // Thumbnail when ready + enabled, else type icon.
                     let image: gpui::AnyElement = match entry.kind {
@@ -1538,6 +1561,9 @@ impl Shell {
                         .when(ant_enabled && !selected && cell_is_dir && heat > 0.0, |d| {
                             d.bg(crate::ant_trail::tint(ant_base, heat))
                         })
+                        // Compare Folders verdict, over the heat tint as in
+                        // the list row; the selection fill still wins.
+                        .when_some(compare_bg.filter(|_| !selected), |d, tint| d.bg(tint))
                         // Keep border width constant (border_1 everywhere) so
                         // selection never nudges cell layout by a pixel.
                         .when(selected, |d| d.bg(sel_bg))
@@ -1593,6 +1619,34 @@ impl Shell {
                                         );
                                     }
                                     d.child(dots)
+                                })
+                                // Git mark, bottom-right corner (the star
+                                // owns top-left, quarantine top-right, the
+                                // tag dots the bottom centre). On a small
+                                // plate so it reads over any thumbnail.
+                                .when_some(git_badge, |d, (cell, color)| {
+                                    let plate = div()
+                                        .absolute()
+                                        .bottom(px(0.0))
+                                        .right(px(0.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .min_w(px(14.0))
+                                        .h(px(14.0))
+                                        .rounded(px(4.0))
+                                        .bg(badge_bg);
+                                    d.child(if cell.contents {
+                                        plate.child(
+                                            div().w(px(6.0)).h(px(6.0)).rounded_full().bg(color),
+                                        )
+                                    } else {
+                                        plate
+                                            .text_size(px(10.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(color)
+                                            .child(cell.mark.letter())
+                                    })
                                 }),
                         )
                         .child(

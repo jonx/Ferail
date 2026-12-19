@@ -325,10 +325,15 @@ fn run_compare(
 /// opacity, like the Ant Trail heat and the cut dimming, so it reads in
 /// light and dark themes and stays under the selection fill.
 pub(crate) fn compare_row_tint<E: Styled>(row: E, state: CompareState, cx: &App) -> E {
-    match compare_color(state, cx) {
-        Some(color) => row.bg(color.opacity(ROW_TINT_OPACITY)),
+    match compare_tint(state, cx) {
+        Some(tint) => row.bg(tint),
         None => row,
     }
+}
+
+/// The wash a verdict paints behind a list row or an icon-grid cell.
+pub(crate) fn compare_tint(state: CompareState, cx: &App) -> Option<Hsla> {
+    compare_color(state, cx).map(|color| color.opacity(ROW_TINT_OPACITY))
 }
 
 const ROW_TINT_OPACITY: f32 = 0.16;

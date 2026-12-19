@@ -354,12 +354,12 @@ Net-new, but each sits on plumbing that already exists.
   Duplicates and Compare Folders too; verify elevated retries and the copy
   behind an undone move.
 - **Git status follow-ups** ([GIT_STATUS.md](docs/features/GIT_STATUS.md)):
-  marks in the icon grid; match names across Unicode normalization forms on
+  match names across Unicode normalization forms on
   macOS; exercise watcher, Refresh and window-activation refreshes, the
   timeout and the no-git path in a running app on each platform.
 - **Compare Folders follow-ups**
-  ([COMPARE_FOLDERS.md](docs/features/COMPARE_FOLDERS.md)): tint the icon
-  grid; a harness gesture that clicks the sync buttons; merging two folders
+  ([COMPARE_FOLDERS.md](docs/features/COMPARE_FOLDERS.md)): a harness
+  gesture that clicks the sync buttons; merging two folders
   that differ without replacing either as a whole.
 - **Windows: duplicate finding does not recognise hard links.** `file_id` in
   `dupes.rs` returns no identity off unix, so each hard link counts as its own

@@ -19,7 +19,8 @@ split, the toolbar shows it as a toggle beside the Split View button.
 - **Rows.** Each direct child of both folders is paired by name and tinted:
   blue for a name on one side only, amber for different content, green for
   identical content. A row stays untinted until its verdict lands, and stays
-  so when its content could not be checked.
+  so when its content could not be checked. The icon grid tints its cells
+  the same way.
 - **Toolbar.** While comparing, two arrow buttons sit beside the Compare
   button: copy missing and newer to the left, and to the right (top and
   bottom in a stacked split). Hovering the Compare button shows a card with
@@ -60,8 +61,8 @@ background executor. Files are checked before folders. Verdicts stream back in
 batches and are dropped when their generation is stale.
 
 Verdicts live in a name-keyed `CompareMarks` map shared with both panes'
-`FileListDelegate::compare_marks`. `render_tr` tints a row with one map lookup;
-it reads no file. The tint is the theme's `info`, `warning` or `success` token
+`FileListDelegate::compare_marks`. `render_tr` tints a row, and the grid a
+cell, with one map lookup (`compare_tint`); neither reads a file. The tint is the theme's `info`, `warning` or `success` token
 at low opacity, under the selection fill. Counts and sync availability are
 recomputed when a batch lands, not while rendering.
 
@@ -89,6 +90,5 @@ policy and do not prompt. Undo is offered when the copy replaced nothing.
 
 ## Out of scope
 
-- Grid view tints.
 - Deleting extra items, and two-way merging inside folders that differ.
 - Comparing by anything other than name.

@@ -21,6 +21,10 @@ stages, commits, checks out or writes anything.
   content never marks its parent. Clean rows show nothing. Every mark has a
   tooltip naming the state. The letters are Git's own vocabulary and are not
   translated.
+- **Icon grid.** A cell shows the same letter or dot on a small plate in the
+  bottom-right corner of its icon, from the same `git_marks` cache. It is
+  hidden at the small icon sizes where the other corner adornments are, and
+  has no tooltip of its own.
 - **Branch label.** The status bar shows "On branch main", or "Detached at
   1a2b3c4", followed by `↑n` / `↓n` commits ahead of and behind the upstream.
   Its tooltip spells out the upstream. Private Mode presents the branch and

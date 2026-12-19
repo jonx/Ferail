@@ -49,7 +49,7 @@ use gpui::prelude::FluentBuilder as _;
 mod actions;
 mod checksum;
 mod compare;
-pub(crate) use compare::{CompareMarks, compare_row_tint};
+pub(crate) use compare::{CompareMarks, compare_row_tint, compare_tint};
 mod dock;
 mod dupe_panel;
 mod dupes;

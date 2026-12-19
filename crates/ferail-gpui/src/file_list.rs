@@ -4837,7 +4837,7 @@ pub(crate) fn tag_color_rgba(c: ferail_core::commands::TagColor) -> gpui::Rgba {
 
 /// Colour of a Git mark, from the theme's status palette so it reads in
 /// light and dark alike (docs/features/GIT_STATUS.md).
-fn git_mark_color(mark: ferail_core::git_status::GitMark, cx: &App) -> gpui::Hsla {
+pub(crate) fn git_mark_color(mark: ferail_core::git_status::GitMark, cx: &App) -> gpui::Hsla {
     use ferail_core::git_status::GitMark;
     let theme = cx.theme();
     match mark {
