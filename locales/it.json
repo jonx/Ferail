@@ -581,6 +581,7 @@
     "Full Disk Access": "Accesso completo al disco",
     "Fullwidth": "Larghezza intera",
     "GIF image": "Immagine GIF",
+    "GPS coordinates and place names are erased from JPEG and TIFF files. The pictures themselves are not changed. This can’t be undone.": "Le coordinate GPS e i nomi dei luoghi vengono cancellati dai file JPEG e TIFF. Le immagini non vengono modificate. L’operazione non può essere annullata.",
     "Gamma": "Gamma",
     "Gap between the selection highlights in icon view. Wider spacing lets the boxes breathe; None packs them edge-to-edge.": "Distanza tra i riquadri di selezione nella vista a icone. Una distanza maggiore li separa; Nessuna li dispone uno accanto all'altro senza spazi.",
     "Gathering details…": "Raccolta dei dettagli…",
@@ -693,6 +694,10 @@
     "Local profile": "Profilo locale",
     "Locate…": "Individua…",
     "Location": "Posizione",
+    "Location data removed from {n} photo": {
+      "one": "Dati di posizione rimossi da {n} foto",
+      "other": "Dati di posizione rimossi da {n} foto"
+    },
     "Locations": "Posizioni",
     "Locked": "Bloccato",
     "Look-alike character": "Carattere visivamente simile",
@@ -804,6 +809,7 @@
     "No files to view in this folder": "Nessun file da visualizzare in questa cartella",
     "No folder available to add to Favorites.": "Nessuna cartella disponibile da aggiungere ai preferiti.",
     "No language packs installed.": "Nessun pacchetto di traduzione installato.",
+    "No location data to remove": "Nessun dato di posizione da rimuovere",
     "No matching command": "Nessun comando corrispondente",
     "No matching files yet": "Nessun file corrispondente per ora",
     "No notes were written for this release.": "Nessuna nota scritta per questa versione.",
@@ -1000,15 +1006,33 @@
     "Reload from Disk": "Ricarica dal disco",
     "Reloading “{name}” discards your unsaved changes.": "Ricaricare “{name}” scarta le modifiche non salvate.",
     "Remove": "Rimuovi",
+    "Remove Location Data": "Rimuovi dati di posizione",
+    "Remove Location Data?": "Rimuovere i dati di posizione?",
+    "Remove Location Data…": "Rimuovi dati di posizione…",
     "Remove from Archive": "Rimuovi dall'archivio",
     "Remove from Favorites": "Rimuovi dai preferiti",
     "Remove from Recents": "Rimuovi dai recenti",
+    "Remove the location data from every photo in {name} and its subfolders?": "Rimuovere i dati di posizione da tutte le foto in {name} e nelle sue sottocartelle?",
+    "Remove the location data from {name}?": "Rimuovere i dati di posizione da {name}?",
+    "Remove the location data from {n} photo?": {
+      "one": "Rimuovere i dati di posizione da {n} foto?",
+      "other": "Rimuovere i dati di posizione da {n} foto?"
+    },
+    "Remove the location data from {n} selected item, folders included with everything inside?": {
+      "one": "Rimuovere i dati di posizione da {n} elemento selezionato, cartelle comprese con tutto il loro contenuto?",
+      "other": "Rimuovere i dati di posizione da {n} elementi selezionati, cartelle comprese con tutto il loro contenuto?"
+    },
     "Remove the mark and its downloaded-from record": "Rimuovi il contrassegno e il record di provenienza del download",
     "Remove the selection when changes are saved": "Rimuovi la selezione al salvataggio delle modifiche",
     "Removed Favorite": "Preferito rimosso",
     "Removed new folder": "Nuova cartella rimossa",
     "Removed pasted items": "Elementi incollati rimossi",
     "Removed “{label}” from Favorites · Cmd+Z to undo": "“{label}” rimosso dai preferiti · Cmd+Z per annullare",
+    "Removing location data: {n} photo checked…": {
+      "one": "Rimozione dei dati di posizione: {n} foto controllata…",
+      "other": "Rimozione dei dati di posizione: {n} foto controllate…"
+    },
+    "Removing location data…": "Rimozione dei dati di posizione…",
     "Rename": "Rinomina",
     "Rename Archive Entry": "Rinomina voce dell'archivio",
     "Rename Favorite": "Rinomina preferito",
@@ -1145,6 +1169,7 @@
     "Search this folder and subfolders…": "Cerca in questa cartella e nelle sottocartelle…",
     "Season": "Stagione",
     "Select All": "Seleziona tutto",
+    "Select JPEG or TIFF photos, or folders that contain them.": "Seleziona foto JPEG o TIFF, oppure cartelle che ne contengono.",
     "Select in Ferail": "Seleziona in Ferail",
     "Select one checksum manifest to verify.": "Seleziona un elenco di checksum da verificare.",
     "Select one file to generate its SHA-256.": "Seleziona un solo file per generarne lo SHA-256.",
@@ -1518,6 +1543,7 @@
     "scanning…": "scansione…",
     "space": "spazio",
     "stereo": "stereo",
+    "stopped before the end": "interrotto prima della fine",
     "tab": "tabulazione",
     "the disk": "il disco",
     "up {uptime}": "attivo da {uptime}",
@@ -1613,6 +1639,10 @@
     "{n} group · {reclaimable} reclaimable": {
       "one": "{n} gruppo · {reclaimable} recuperabili",
       "other": "{n} gruppi · {reclaimable} recuperabili"
+    },
+    "{n} had none": {
+      "one": "{n} non ne aveva",
+      "other": "{n} non ne avevano"
     },
     "{n} hidden": {
       "one": "{n} nascosto",
@@ -1795,6 +1825,7 @@
     "Camera model": "Modello della fotocamera",
     "Comments": "Commenti",
     "No": "No",
+    "No JPEG or TIFF photos found": "Nessuna foto JPEG o TIFF trovata",
     "Yes": "Sì",
     "Subject": "Oggetto",
     "Windows image": "Immagine Windows",
@@ -1911,6 +1942,10 @@
     "{n} corrupted": "{n} danneggiati",
     "{n} modified since last check": "{n} modificati dall’ultimo controllo",
     "{n} not checked: excluded in Privacy settings": "{n} non controllati: esclusi nelle impostazioni Privacy",
+    "{n} not downloaded, skipped": {
+      "one": "{n} non scaricata, saltata",
+      "other": "{n} non scaricate, saltate"
+    },
     "{n} unreadable": "{n} illeggibili",
     "{n} verified OK": "{n} verificati OK",
     "{summary}, verified": "{summary}, verificato",

@@ -168,6 +168,13 @@ const RULES: &[Rule] = &[
     rule(ids::SLIDESHOW_FROM_HERE, Scope::Anchor, FILES),
     rule(ids::GENERATE_SHA256, Scope::Anchor, FILES),
     rule(ids::VERIFY_CHECKSUMS, Scope::Anchor, TypeSet::of(&[T::ChecksumManifest])),
+    // Photos, and folders for the photos inside them. The row menu narrows
+    // images further to the two formats it edits (JPEG, TIFF).
+    rule(
+        ids::REMOVE_LOCATION_DATA,
+        Scope::Any,
+        TypeSet::of(&[T::Image, T::Folder]),
+    ),
     rule(ids::OPEN_TERMINAL_HERE, Scope::Anchor, DIRECTORIES),
     rule(ids::TOGGLE_FAVORITE, Scope::Anchor, DIRECTORIES),
     rule(ids::EXTRACT, Scope::Any, TypeSet::of(&[T::Archive])),

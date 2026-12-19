@@ -638,6 +638,7 @@
     "Full Disk Access": "Full Disk Access",
     "Fullwidth": "Fullwidth",
     "GIF image": "GIF image",
+    "GPS coordinates and place names are erased from JPEG and TIFF files. The pictures themselves are not changed. This can’t be undone.": "GPS coordinates and place names are erased from JPEG and TIFF files. The pictures themselves are not changed. This can’t be undone.",
     "Gamma": "Gamma",
     "Gap between the selection highlights in icon view. Wider spacing lets the boxes breathe; None packs them edge-to-edge.": "Gap between the selection highlights in icon view. Wider spacing lets the boxes breathe; None packs them edge-to-edge.",
     "Gathering details…": "Gathering details…",
@@ -762,6 +763,10 @@
     "Local profile": "Local profile",
     "Locate…": "Locate…",
     "Location": "Location",
+    "Location data removed from {n} photo": {
+      "one": "Location data removed from {n} photo",
+      "other": "Location data removed from {n} photos"
+    },
     "Locations": "Locations",
     "Locked": "Locked",
     "Look-alike character": "Look-alike character",
@@ -873,6 +878,7 @@
     "New since the previous scan": "New since the previous scan",
     "Next Tab": "Next Tab",
     "No": "No",
+    "No JPEG or TIFF photos found": "No JPEG or TIFF photos found",
     "No active tasks.": "No active tasks.",
     "No activity recorded yet.": "No activity recorded yet.",
     "No applications found": "No applications found",
@@ -889,6 +895,7 @@
     "No folder available to add to Favorites.": "No folder available to add to Favorites.",
     "No folder changed noticeably": "No folder changed noticeably",
     "No language packs installed.": "No language packs installed.",
+    "No location data to remove": "No location data to remove",
     "No matching command": "No matching command",
     "No matching files yet": "No matching files yet",
     "No notes were written for this release.": "No notes were written for this release.",
@@ -1100,15 +1107,33 @@
     "Reloading “{name}” discards your unsaved changes.": "Reloading “{name}” discards your unsaved changes.",
     "Remember nothing": "Remember nothing",
     "Remove": "Remove",
+    "Remove Location Data": "Remove Location Data",
+    "Remove Location Data?": "Remove Location Data?",
+    "Remove Location Data…": "Remove Location Data…",
     "Remove from Archive": "Remove from Archive",
     "Remove from Favorites": "Remove from Favorites",
     "Remove from Recents": "Remove from Recents",
+    "Remove the location data from every photo in {name} and its subfolders?": "Remove the location data from every photo in {name} and its subfolders?",
+    "Remove the location data from {name}?": "Remove the location data from {name}?",
+    "Remove the location data from {n} photo?": {
+      "one": "Remove the location data from {n} photo?",
+      "other": "Remove the location data from {n} photos?"
+    },
+    "Remove the location data from {n} selected item, folders included with everything inside?": {
+      "one": "Remove the location data from {n} selected item, folders included with everything inside?",
+      "other": "Remove the location data from {n} selected items, folders included with everything inside?"
+    },
     "Remove the mark and its downloaded-from record": "Remove the mark and its downloaded-from record",
     "Remove the selection when changes are saved": "Remove the selection when changes are saved",
     "Removed Favorite": "Removed Favorite",
     "Removed new folder": "Removed new folder",
     "Removed pasted items": "Removed pasted items",
     "Removed “{label}” from Favorites · Cmd+Z to undo": "Removed “{label}” from Favorites · Cmd+Z to undo",
+    "Removing location data: {n} photo checked…": {
+      "one": "Removing location data: {n} photo checked…",
+      "other": "Removing location data: {n} photos checked…"
+    },
+    "Removing location data…": "Removing location data…",
     "Rename": "Rename",
     "Rename Archive Entry": "Rename Archive Entry",
     "Rename Favorite": "Rename Favorite",
@@ -1250,6 +1275,7 @@
     "Search this folder and subfolders…": "Search this folder and subfolders…",
     "Season": "Season",
     "Select All": "Select All",
+    "Select JPEG or TIFF photos, or folders that contain them.": "Select JPEG or TIFF photos, or folders that contain them.",
     "Select in Ferail": "Select in Ferail",
     "Select one checksum manifest to verify.": "Select one checksum manifest to verify.",
     "Select one file to generate its SHA-256.": "Select one file to generate its SHA-256.",
@@ -1662,6 +1688,7 @@
     "something else is there now": "something else is there now",
     "space": "space",
     "stereo": "stereo",
+    "stopped before the end": "stopped before the end",
     "tab": "tab",
     "the copy did not match the original": "the copy did not match the original",
     "the disk": "the disk",
@@ -1774,6 +1801,10 @@
       "one": "{n} group · {reclaimable} reclaimable",
       "other": "{n} groups · {reclaimable} reclaimable"
     },
+    "{n} had none": {
+      "one": "{n} had none",
+      "other": "{n} had none"
+    },
     "{n} hidden": {
       "one": "{n} hidden",
       "other": "{n} hidden"
@@ -1830,6 +1861,10 @@
     "{n} missing": "{n} missing",
     "{n} modified since last check": "{n} modified since last check",
     "{n} not checked: excluded in Privacy settings": "{n} not checked: excluded in Privacy settings",
+    "{n} not downloaded, skipped": {
+      "one": "{n} not downloaded, skipped",
+      "other": "{n} not downloaded, skipped"
+    },
     "{n} of {total} selected · {size}": {
       "one": "{n} of {total} selected · {size}",
       "other": "{n} of {total} selected · {size}"

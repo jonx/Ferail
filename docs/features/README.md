@@ -95,6 +95,8 @@ keep the UI off the I/O path.
   and the current branch, from the installed `git` on a worker.
 - [INTEGRITY.md](INTEGRITY.md): verifying a copy against its source, and
   finding silent corruption on demand from recorded hashes.
+- [LOCATION_DATA.md](LOCATION_DATA.md): erasing GPS coordinates and place
+  names from JPEG and TIFF photos without rewriting their pixels.
 - [COMPARE_FOLDERS.md](COMPARE_FOLDERS.md): colour the two panes of a split
   view by how their folders differ, and copy what is missing or newer across.
 - [BULK_RENAME.md](BULK_RENAME.md): pattern-rule bulk rename modal with

@@ -636,6 +636,11 @@
     "Local profile": "Profil lokalny",
     "Locate…": "Wskaż lokalizację…",
     "Location": "Lokalizacja",
+    "Location data removed from {n} photo": {
+      "one": "Usunięto dane o lokalizacji z {n} zdjęcia",
+      "few": "Usunięto dane o lokalizacji z {n} zdjęć",
+      "other": "Usunięto dane o lokalizacji z {n} zdjęć"
+    },
     "Locations": "Lokalizacje",
     "Locked": "Zablokowany",
     "Look-alike character": "Znak wyglądający podobnie",
@@ -735,6 +740,7 @@
     "No files to view in this folder": "Brak plików do wyświetlenia w tym folderze",
     "No folder available to add to Favorites.": "Brak dostępnego folderu do dodania do ulubionych.",
     "No language packs installed.": "Nie zainstalowano żadnych paczek językowych.",
+    "No location data to remove": "Brak danych o lokalizacji do usunięcia",
     "No matching command": "Brak pasującego polecenia",
     "No matching files yet": "Brak pasujących plików",
     "No notes were written for this release.": "Nie sporządzono notatek dla tego wydania.",
@@ -914,15 +920,36 @@
     "Reload from Disk": "Załaduj ponownie z dysku",
     "Reloading “{name}” discards your unsaved changes.": "Ponowne załadowanie „{name}” odrzuci niezapisane zmiany.",
     "Remove": "Usuń",
+    "Remove Location Data": "Usuń dane o lokalizacji",
+    "Remove Location Data?": "Usunąć dane o lokalizacji?",
+    "Remove Location Data…": "Usuń dane o lokalizacji…",
     "Remove from Archive": "Usuń z archiwum",
     "Remove from Favorites": "Usuń z ulubionych",
     "Remove from Recents": "Usuń z listy Ostatnie",
+    "Remove the location data from every photo in {name} and its subfolders?": "Usunąć dane o lokalizacji ze wszystkich zdjęć w {name} i jego podfolderach?",
+    "Remove the location data from {name}?": "Usunąć dane o lokalizacji z {name}?",
+    "Remove the location data from {n} photo?": {
+      "one": "Usunąć dane o lokalizacji z {n} zdjęcia?",
+      "few": "Usunąć dane o lokalizacji z {n} zdjęć?",
+      "other": "Usunąć dane o lokalizacji z {n} zdjęć?"
+    },
+    "Remove the location data from {n} selected item, folders included with everything inside?": {
+      "one": "Usunąć dane o lokalizacji z {n} zaznaczonego elementu, w tym z folderów wraz z całą zawartością?",
+      "few": "Usunąć dane o lokalizacji z {n} zaznaczonych elementów, w tym z folderów wraz z całą zawartością?",
+      "other": "Usunąć dane o lokalizacji z {n} zaznaczonych elementów, w tym z folderów wraz z całą zawartością?"
+    },
     "Remove the mark and its downloaded-from record": "Usuń znacznik oraz informację o źródle pobrania",
     "Remove the selection when changes are saved": "Usuń zaznaczenie po zapisaniu zmian",
     "Removed Favorite": "Usunięto z ulubionych",
     "Removed new folder": "Usunięto nowy folder",
     "Removed pasted items": "Usunięto wklejone elementy",
     "Removed “{label}” from Favorites · Cmd+Z to undo": "Usunięto „{label}” z ulubionych · Cmd+Z, aby cofnąć",
+    "Removing location data: {n} photo checked…": {
+      "one": "Usuwanie danych o lokalizacji: sprawdzono {n} zdjęcie…",
+      "few": "Usuwanie danych o lokalizacji: sprawdzono {n} zdjęcia…",
+      "other": "Usuwanie danych o lokalizacji: sprawdzono {n} zdjęć…"
+    },
+    "Removing location data…": "Usuwanie danych o lokalizacji…",
     "Rename": "Zmień nazwę",
     "Rename Archive Entry": "Zmień nazwę wpisu w archiwum",
     "Rename Favorite": "Zmień nazwę ulubionego",
@@ -1052,6 +1079,7 @@
     "Search engine": "Wyszukiwarka",
     "Season": "Sezon",
     "Select All": "Zaznacz wszystko",
+    "Select JPEG or TIFF photos, or folders that contain them.": "Zaznacz zdjęcia JPEG lub TIFF albo foldery, które je zawierają.",
     "Select in Ferail": "Zaznacz w programie Ferail",
     "Select one checksum manifest to verify.": "Wybierz jeden manifest sum kontrolnych do weryfikacji.",
     "Select one file to generate its SHA-256.": "Wybierz jeden plik, aby wygenerować jego sumę SHA-256.",
@@ -1393,6 +1421,7 @@
     "scanning…": "skanowanie…",
     "space": "spacja",
     "stereo": "stereo",
+    "stopped before the end": "zatrzymano przed końcem",
     "tab": "tabulator",
     "the disk": "dysk",
     "up {uptime}": "aktywny {uptime}",
@@ -1482,6 +1511,11 @@
     "{n} group · {reclaimable} reclaimable": {
       "one": "{n} grupa · {reclaimable} do odzyskania",
       "other": "{n} grup · {reclaimable} do odzyskania"
+    },
+    "{n} had none": {
+      "one": "{n} ich nie miało",
+      "few": "{n} ich nie miały",
+      "other": "{n} ich nie miało"
     },
     "{n} hidden": {
       "one": "{n} ukryty",
@@ -1661,6 +1695,7 @@
     "FLAC audio": "Dźwięk FLAC",
     "Feb": "lut",
     "GIF image": "Obraz GIF",
+    "GPS coordinates and place names are erased from JPEG and TIFF files. The pictures themselves are not changed. This can’t be undone.": "Współrzędne GPS i nazwy miejsc są usuwane z plików JPEG i TIFF. Same obrazy nie są zmieniane. Tej operacji nie można cofnąć.",
     "Gzip archive": "Archiwum Gzip",
     "HEIC image": "Obraz HEIC",
     "HTML document": "Dokument HTML",
@@ -1802,6 +1837,7 @@
     "Camera model": "Model aparatu",
     "Comments": "Komentarze",
     "No": "Nie",
+    "No JPEG or TIFF photos found": "Nie znaleziono zdjęć JPEG ani TIFF",
     "Yes": "Tak",
     "Subject": "Temat",
     "Windows image": "Obraz Windows",
@@ -1926,6 +1962,11 @@
     "{n} corrupted": "{n} uszkodzonych",
     "{n} modified since last check": "{n} zmodyfikowanych od ostatniego sprawdzenia",
     "{n} not checked: excluded in Privacy settings": "{n} niesprawdzonych: wykluczone w ustawieniach prywatności",
+    "{n} not downloaded, skipped": {
+      "one": "{n} niepobrane, pominięto",
+      "few": "{n} niepobrane, pominięto",
+      "other": "{n} niepobranych, pominięto"
+    },
     "{n} unreadable": "{n} nieczytelnych",
     "{n} verified OK": "{n} zweryfikowanych poprawnie",
     "{summary}, verified": "{summary}, zweryfikowano",

@@ -32,6 +32,7 @@ pub mod guarded;
 mod icons;
 pub mod image_meta;
 pub mod integrity;
+pub mod location_data;
 #[cfg(target_os = "linux")]
 pub mod linux_trash;
 mod magic;

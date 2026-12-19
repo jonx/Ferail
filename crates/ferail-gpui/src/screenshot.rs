@@ -1981,6 +1981,16 @@ impl ShellArgs {
                 .timer(std::time::Duration::from_millis(400))
                 .await;
             for k in keys.split_whitespace() {
+                // `pause` lets a dialog mount or a background run finish.
+                if k == "pause" {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(300))
+                        .await;
+                    let _ = cx.update_window((*handle).into(), |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                    });
+                    continue;
+                }
                 let _ = cx.update_window((*handle).into(), |_, window, cx| {
                     match gpui::Keystroke::parse(k) {
                         Ok(ks) => {

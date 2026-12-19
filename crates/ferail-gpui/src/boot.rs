@@ -919,6 +919,10 @@ pub(crate) fn install_app_menus(cx: &mut App) {
                     title("file.verify_integrity", "Verify Integrity"),
                     crate::shell::VerifyIntegrity,
                 ),
+                MenuItem::action(
+                    title("file.remove_location_data", "Remove Location Data…"),
+                    crate::shell::RemoveLocationData,
+                ),
                 MenuItem::separator(),
                 // Favorites (docs/features/FAVORITES.md). The Cmd+D toggle
                 // acts on the selected folder, else the current folder:

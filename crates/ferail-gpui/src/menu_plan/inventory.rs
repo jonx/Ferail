@@ -66,6 +66,7 @@ const FILE_ROW: &[Item] = &[
     E(ids::VERIFY_CHECKSUMS),
     E(ids::CREATE_CHECKSUM_FILE),
     E(ids::VERIFY_INTEGRITY),
+    E(ids::REMOVE_LOCATION_DATA),
     E(ids::SHOW_LOCK_HOLDERS),
     E(ids::OPEN_TERMINAL_HERE),
     S,

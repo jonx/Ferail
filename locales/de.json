@@ -639,6 +639,7 @@
     "Full Disk Access": "Festplattenvollzugriff",
     "Fullwidth": "Vollbreite",
     "GIF image": "GIF-Bild",
+    "GPS coordinates and place names are erased from JPEG and TIFF files. The pictures themselves are not changed. This can’t be undone.": "GPS-Koordinaten und Ortsnamen werden aus JPEG- und TIFF-Dateien gelöscht. Die Bilder selbst werden nicht verändert. Das kann nicht rückgängig gemacht werden.",
     "Gamma": "Gamma",
     "Gap between the selection highlights in icon view. Wider spacing lets the boxes breathe; None packs them edge-to-edge.": "Abstand zwischen den Auswahlmarkierungen in der Symbolansicht. Mehr Abstand lässt die Kästen atmen; „Keiner“ packt sie Kante an Kante.",
     "Gathering details…": "Details werden gesammelt …",
@@ -763,6 +764,10 @@
     "Local profile": "Lokales Profil",
     "Locate…": "Ort wählen …",
     "Location": "Ort",
+    "Location data removed from {n} photo": {
+      "one": "Standortdaten aus {n} Foto entfernt",
+      "other": "Standortdaten aus {n} Fotos entfernt"
+    },
     "Locations": "Orte",
     "Locked": "Geschützt",
     "Look-alike character": "Verwechselbares Zeichen",
@@ -874,6 +879,7 @@
     "New since the previous scan": "Neu seit dem letzten Scan",
     "Next Tab": "Nächster Tab",
     "No": "Nein",
+    "No JPEG or TIFF photos found": "Keine JPEG- oder TIFF-Fotos gefunden",
     "No active tasks.": "Keine aktiven Aufgaben.",
     "No activity recorded yet.": "Noch keine Aktivität aufgezeichnet.",
     "No applications found": "Keine Programme gefunden",
@@ -890,6 +896,7 @@
     "No folder available to add to Favorites.": "Kein Ordner vorhanden, der zu Favoriten hinzugefügt werden kann.",
     "No folder changed noticeably": "Kein Ordner hat sich merklich verändert",
     "No language packs installed.": "Keine Sprachpakete installiert.",
+    "No location data to remove": "Keine Standortdaten zu entfernen",
     "No matching command": "Kein passender Befehl",
     "No matching files yet": "Noch keine passenden Dateien",
     "No notes were written for this release.": "Für diese Version wurden keine Hinweise verfasst.",
@@ -1101,15 +1108,33 @@
     "Reloading “{name}” discards your unsaved changes.": "Beim Neuladen von „{name}“ gehen Ihre nicht gespeicherten Änderungen verloren.",
     "Remember nothing": "Nichts merken",
     "Remove": "Entfernen",
+    "Remove Location Data": "Standortdaten entfernen",
+    "Remove Location Data?": "Standortdaten entfernen?",
+    "Remove Location Data…": "Standortdaten entfernen …",
     "Remove from Archive": "Aus Archiv entfernen",
     "Remove from Favorites": "Aus Favoriten entfernen",
     "Remove from Recents": "Aus „Zuletzt benutzt“ entfernen",
+    "Remove the location data from every photo in {name} and its subfolders?": "Standortdaten aus allen Fotos in {name} und den Unterordnern entfernen?",
+    "Remove the location data from {name}?": "Standortdaten aus {name} entfernen?",
+    "Remove the location data from {n} photo?": {
+      "one": "Standortdaten aus {n} Foto entfernen?",
+      "other": "Standortdaten aus {n} Fotos entfernen?"
+    },
+    "Remove the location data from {n} selected item, folders included with everything inside?": {
+      "one": "Standortdaten aus {n} ausgewählten Objekt entfernen, Ordner mit ihrem gesamten Inhalt eingeschlossen?",
+      "other": "Standortdaten aus {n} ausgewählten Objekten entfernen, Ordner mit ihrem gesamten Inhalt eingeschlossen?"
+    },
     "Remove the mark and its downloaded-from record": "Die Markierung und ihren Herkunftsvermerk entfernen",
     "Remove the selection when changes are saved": "Auswahl beim Speichern der Änderungen entfernen",
     "Removed Favorite": "Favorit entfernt",
     "Removed new folder": "Neuer Ordner entfernt",
     "Removed pasted items": "Eingesetzte Objekte entfernt",
     "Removed “{label}” from Favorites · Cmd+Z to undo": "„{label}“ aus Favoriten entfernt · Cmd+Z zum Widerrufen",
+    "Removing location data: {n} photo checked…": {
+      "one": "Standortdaten werden entfernt: {n} Foto geprüft …",
+      "other": "Standortdaten werden entfernt: {n} Fotos geprüft …"
+    },
+    "Removing location data…": "Standortdaten werden entfernt …",
     "Rename": "Umbenennen",
     "Rename Archive Entry": "Archiveintrag umbenennen",
     "Rename Favorite": "Favorit umbenennen",
@@ -1251,6 +1276,7 @@
     "Search this folder and subfolders…": "Diesen Ordner und Unterordner durchsuchen …",
     "Season": "Staffel",
     "Select All": "Alles auswählen",
+    "Select JPEG or TIFF photos, or folders that contain them.": "Wähle JPEG- oder TIFF-Fotos aus oder Ordner, die welche enthalten.",
     "Select in Ferail": "In Ferail auswählen",
     "Select one checksum manifest to verify.": "Wählen Sie ein Prüfsummenmanifest zur Überprüfung aus.",
     "Select one file to generate its SHA-256.": "Wähle eine Datei aus, um ihren SHA-256 zu erzeugen.",
@@ -1663,6 +1689,7 @@
     "something else is there now": "dort befindet sich jetzt etwas anderes",
     "space": "Leerzeichen",
     "stereo": "Stereo",
+    "stopped before the end": "vorzeitig angehalten",
     "tab": "Tabulator",
     "the copy did not match the original": "die Kopie stimmte nicht mit dem Original überein",
     "the disk": "das Laufwerk",
@@ -1775,6 +1802,10 @@
       "one": "{n} Gruppe · {reclaimable} freigebbar",
       "other": "{n} Gruppen · {reclaimable} freigebbar"
     },
+    "{n} had none": {
+      "one": "{n} hatte keine",
+      "other": "{n} hatten keine"
+    },
     "{n} hidden": {
       "one": "{n} versteckt",
       "other": "{n} versteckt"
@@ -1831,6 +1862,10 @@
     "{n} missing": "{n} fehlen",
     "{n} modified since last check": "{n} seit der letzten Prüfung geändert",
     "{n} not checked: excluded in Privacy settings": "{n} nicht geprüft: in den Datenschutzeinstellungen ausgeschlossen",
+    "{n} not downloaded, skipped": {
+      "one": "{n} nicht geladen, übersprungen",
+      "other": "{n} nicht geladen, übersprungen"
+    },
     "{n} of {total} selected · {size}": {
       "one": "{n} von {total} ausgewählt · {size}",
       "other": "{n} von {total} ausgewählt · {size}"

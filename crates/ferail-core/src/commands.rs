@@ -320,6 +320,14 @@ const CATALOGUE: &[CommandSpec] = &[
         category: Category::File,
         shortcuts: &[],
     },
+    // Erase GPS coordinates and place names from JPEG and TIFF photos
+    // (docs/features/LOCATION_DATA.md). On a folder: every photo inside.
+    CommandSpec {
+        id: CommandId("file.remove_location_data"),
+        title: msgid!("Remove Location Data…"),
+        category: Category::File,
+        shortcuts: &[],
+    },
     // Copy the whole displayed list (folder contents, duplicate-finder
     // groups, or search results) as newline-joined paths. No default
     // shortcut: reached via the toolbar menu and command palette.

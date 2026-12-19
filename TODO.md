@@ -219,11 +219,12 @@ Net-new, but each sits on plumbing that already exists.
   volume-format reads are macOS-only). For timestamps, the remaining parity is
   a native macOS creation-time writer and an explicit policy for symlinks and
   reparse points.
-- **Embedded metadata editing** (distinct from filesystem dates). Start with a
-  privacy-first **Remove location data** action for JPEG and TIFF, deleting
-  location from EXIF, XMP and IPTC through an atomic same-directory rewrite
-  that never recompresses pixels; extend to HEIC and video location atoms only
-  with container-specific validation. Separately, expose common writable audio
+- **Embedded metadata editing** (distinct from filesystem dates).
+  [Remove Location Data](docs/features/LOCATION_DATA.md) handles JPEG and
+  TIFF; extend it to HEIC and video location atoms only with
+  container-specific validation, and to location properties inside an
+  extended XMP packet (rewrite the packet and its checksum). Separately,
+  expose common writable audio
   tags (title, artist, album, genre, year, track, disc) through `lofty`, and a
   conservative allow-list of Windows document properties only where the
   handler's `IPropertyStore` is writable. Do not add arbitrary GPS, camera,

@@ -5202,6 +5202,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_verify_checksums))
             .on_action(cx.listener(Self::on_create_checksum_file))
             .on_action(cx.listener(Self::on_verify_integrity))
+            .on_action(cx.listener(Self::on_remove_location_data))
             .on_action(cx.listener(Self::on_copy_file_list))
             .on_action(cx.listener(Self::on_copy_files))
             .on_action(cx.listener(Self::on_cut_files))

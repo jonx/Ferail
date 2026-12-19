@@ -34,6 +34,7 @@ pub(crate) const GENERATE_SHA256: CommandId = CommandId("file.generate_sha256");
 pub(crate) const VERIFY_CHECKSUMS: CommandId = CommandId("file.verify_checksums");
 pub(crate) const CREATE_CHECKSUM_FILE: CommandId = CommandId("file.create_checksum_file");
 pub(crate) const VERIFY_INTEGRITY: CommandId = CommandId("file.verify_integrity");
+pub(crate) const REMOVE_LOCATION_DATA: CommandId = CommandId("file.remove_location_data");
 pub(crate) const OPEN_TERMINAL_HERE: CommandId = CommandId("file.open_terminal_here");
 pub(crate) const RENAME: CommandId = CommandId("file.rename");
 pub(crate) const DUPLICATE: CommandId = CommandId("file.duplicate");
@@ -115,7 +116,7 @@ const MENU_ONLY: [CommandId; 9] = [
 
 /// Every id this module declares, for the checks below.
 #[cfg(test)]
-const ALL: [CommandId; 39] = [
+const ALL: [CommandId; 40] = [
     OPEN,
     OPEN_IN_NEW_TAB,
     EDIT,
@@ -128,6 +129,7 @@ const ALL: [CommandId; 39] = [
     VERIFY_CHECKSUMS,
     CREATE_CHECKSUM_FILE,
     VERIFY_INTEGRITY,
+    REMOVE_LOCATION_DATA,
     OPEN_TERMINAL_HERE,
     RENAME,
     DUPLICATE,

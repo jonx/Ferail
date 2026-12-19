@@ -47,6 +47,9 @@ actions!(
         /// (silent corruption), in a tab-local result surface
         /// (docs/features/INTEGRITY.md).
         VerifyIntegrity,
+        /// Erase GPS coordinates and place names from the selected JPEG and
+        /// TIFF photos, and from those below the selected folders.
+        RemoveLocationData,
         /// Copy the *entire* list of items currently shown in the active
         /// tab: folder contents, duplicate-finder groups, or search
         /// results, as newline-joined full paths, regardless of

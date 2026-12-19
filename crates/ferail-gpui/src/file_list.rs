@@ -4244,6 +4244,19 @@ impl TableDelegate for FileListDelegate {
             tr!("Verify Integrity"),
             Box::new(crate::shell::VerifyIntegrity),
         );
+        // Offered where it can act: on a folder, on a JPEG or TIFF (by the
+        // cached row name, no I/O), or on a selection that may hold either.
+        let anchor_has_location_data_to_remove = self.entries.get(row_ix).is_some_and(|e| {
+            matches!(e.kind, EntryKind::Directory)
+                || ferail_fs_native::location_data::is_location_candidate(&e.name)
+        });
+        if anchor_has_location_data_to_remove || !show_single_only {
+            plan = plan.action(
+                ids::REMOVE_LOCATION_DATA,
+                tr!("Remove Location Data\u{2026}"),
+                Box::new(crate::shell::RemoveLocationData),
+            );
+        }
         if crate::platform_shell::lock_diagnostics_available() {
             // Batch diagnostic over the whole resolved set: name the
             // processes holding these files open, with force-close

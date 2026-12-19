@@ -59,6 +59,7 @@ pub use file_ops::ArchiveOpSettled;
 pub(crate) use file_ops::pick_destination_folder;
 pub(crate) use file_ops::{ArchiveSaveRequest, TransferMode};
 mod loading;
+mod location_data;
 pub(crate) use loading::FULL_DISK_ACCESS_SETTINGS_URL;
 mod lock_info;
 mod path;

@@ -8,6 +8,15 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Remove Location Data.** A new command in the file context menu, the File
+  menu and the command palette erases where a photo was taken from JPEG and
+  TIFF files: the GPS coordinates, and the city, region and country names
+  some apps add. On a folder it does every photo inside, subfolders
+  included. The picture itself is never rewritten or recompressed, and the
+  camera, date and other details stay. Ferail asks first, because it cannot
+  be undone, and checks each file afterwards. Maker notes, HEIC, RAW and
+  video are not handled.
+
 - **French and Polish wording.** Three French settings descriptions still
   said *Off* or *Blank* in English, and several French and Polish sentences
   used a long dash where the rest of the app uses ordinary punctuation.

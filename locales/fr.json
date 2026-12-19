@@ -639,6 +639,7 @@
     "Full Disk Access": "Accès complet au disque",
     "Fullwidth": "Pleine chasse",
     "GIF image": "Image GIF",
+    "GPS coordinates and place names are erased from JPEG and TIFF files. The pictures themselves are not changed. This can’t be undone.": "Les coordonnées GPS et les noms de lieux sont effacés des fichiers JPEG et TIFF. Les images elles-mêmes ne sont pas modifiées. Cette action est irréversible.",
     "Gamma": "Gamma",
     "Gap between the selection highlights in icon view. Wider spacing lets the boxes breathe; None packs them edge-to-edge.": "Écart entre les surbrillances de sélection dans la vue par icônes. Un espacement plus large aère l’affichage ; « Aucun » les place bord à bord.",
     "Gathering details…": "Récupération des détails…",
@@ -763,6 +764,10 @@
     "Local profile": "Profil local",
     "Locate…": "Localiser…",
     "Location": "Localisation",
+    "Location data removed from {n} photo": {
+      "one": "Données de localisation supprimées de {n} photo",
+      "other": "Données de localisation supprimées de {n} photos"
+    },
     "Locations": "Accès",
     "Locked": "Verrouillé",
     "Look-alike character": "Caractère ressemblant",
@@ -874,6 +879,7 @@
     "New since the previous scan": "Nouveau depuis l’analyse précédente",
     "Next Tab": "Onglet suivant",
     "No": "Non",
+    "No JPEG or TIFF photos found": "Aucune photo JPEG ou TIFF trouvée",
     "No active tasks.": "Aucune tâche active.",
     "No activity recorded yet.": "Aucune activité enregistrée pour l'instant.",
     "No applications found": "Aucune application trouvée",
@@ -890,6 +896,7 @@
     "No folder available to add to Favorites.": "Aucun dossier disponible à ajouter aux Favoris.",
     "No folder changed noticeably": "Aucun dossier n’a changé de façon notable",
     "No language packs installed.": "Aucun module linguistique installé.",
+    "No location data to remove": "Aucune donnée de localisation à supprimer",
     "No matching command": "Aucune commande correspondante",
     "No matching files yet": "Aucun fichier correspondant pour l'instant",
     "No notes were written for this release.": "Aucune note n’a été rédigée pour cette version.",
@@ -1101,15 +1108,33 @@
     "Reloading “{name}” discards your unsaved changes.": "Recharger « {name} » supprime vos modifications non enregistrées.",
     "Remember nothing": "Ne rien mémoriser",
     "Remove": "Retirer",
+    "Remove Location Data": "Supprimer les données de localisation",
+    "Remove Location Data?": "Supprimer les données de localisation ?",
+    "Remove Location Data…": "Supprimer les données de localisation…",
     "Remove from Archive": "Retirer de l’archive",
     "Remove from Favorites": "Supprimer des favoris",
     "Remove from Recents": "Supprimer des Récents",
+    "Remove the location data from every photo in {name} and its subfolders?": "Supprimer les données de localisation de toutes les photos de {name} et de ses sous-dossiers ?",
+    "Remove the location data from {name}?": "Supprimer les données de localisation de {name} ?",
+    "Remove the location data from {n} photo?": {
+      "one": "Supprimer les données de localisation de {n} photo ?",
+      "other": "Supprimer les données de localisation de {n} photos ?"
+    },
+    "Remove the location data from {n} selected item, folders included with everything inside?": {
+      "one": "Supprimer les données de localisation de {n} élément sélectionné, dossiers compris avec tout leur contenu ?",
+      "other": "Supprimer les données de localisation des {n} éléments sélectionnés, dossiers compris avec tout leur contenu ?"
+    },
     "Remove the mark and its downloaded-from record": "Retirer la marque et l’adresse d’origine du téléchargement",
     "Remove the selection when changes are saved": "Retirer la sélection lors de l’enregistrement des modifications",
     "Removed Favorite": "Favoris supprimé",
     "Removed new folder": "Nouveau dossier supprimé",
     "Removed pasted items": "Éléments collés supprimés",
     "Removed “{label}” from Favorites · Cmd+Z to undo": "Suppression de « {label} » des Favoris · Cmd+Z pour annuler",
+    "Removing location data: {n} photo checked…": {
+      "one": "Suppression des données de localisation : {n} photo vérifiée…",
+      "other": "Suppression des données de localisation : {n} photos vérifiées…"
+    },
+    "Removing location data…": "Suppression des données de localisation…",
     "Rename": "Renommer",
     "Rename Archive Entry": "Renommer l’entrée de l’archive",
     "Rename Favorite": "Renommer le favori",
@@ -1251,6 +1276,7 @@
     "Search this folder and subfolders…": "Rechercher dans ce dossier et ses sous-dossiers…",
     "Season": "Saison",
     "Select All": "Sélectionner tout",
+    "Select JPEG or TIFF photos, or folders that contain them.": "Sélectionnez des photos JPEG ou TIFF, ou des dossiers qui en contiennent.",
     "Select in Ferail": "Sélectionner dans Ferail",
     "Select one checksum manifest to verify.": "Sélectionnez un manifeste de sommes de contrôle à vérifier.",
     "Select one file to generate its SHA-256.": "Sélectionnez un fichier pour générer son SHA-256.",
@@ -1663,6 +1689,7 @@
     "something else is there now": "autre chose s’y trouve maintenant",
     "space": "espace",
     "stereo": "stéréo",
+    "stopped before the end": "arrêté avant la fin",
     "tab": "onglet",
     "the copy did not match the original": "la copie ne correspondait pas à l’original",
     "the disk": "le disque",
@@ -1775,6 +1802,10 @@
       "one": "{n} groupe · {reclaimable} récupérables",
       "other": "{n} groupes · {reclaimable} récupérables"
     },
+    "{n} had none": {
+      "one": "{n} n’en avait pas",
+      "other": "{n} n’en avaient pas"
+    },
     "{n} hidden": {
       "one": "{n} caché",
       "other": "{n} cachés"
@@ -1831,6 +1862,10 @@
     "{n} missing": "{n} manquants",
     "{n} modified since last check": "{n} modifiés depuis le dernier contrôle",
     "{n} not checked: excluded in Privacy settings": "{n} non contrôlés : exclus dans les réglages de confidentialité",
+    "{n} not downloaded, skipped": {
+      "one": "{n} non téléchargée, ignorée",
+      "other": "{n} non téléchargées, ignorées"
+    },
     "{n} of {total} selected · {size}": {
       "one": "{n} sur {total} sélectionné · {size}",
       "other": "{n} sur {total} sélectionné · {size}"
