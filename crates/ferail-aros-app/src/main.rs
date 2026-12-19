@@ -9,12 +9,12 @@
 //! hands off to the shared GUI boot in `ferail_gpui::boot`, the exact path the
 //! desktop `main()` takes.
 //!
-//! Launch with `Stack 16000000` (see `ferail.startup`); without it the
-//! command re-runs itself on a 16 MB stack first.
+//! The command asks for a 16 MB stack itself (`__stack` in the C file); no
+//! `Stack` command or tooltype is needed.
 
 #[cfg(target_os = "aros")]
 unsafe extern "C" {
-    fn ferail_aros_relaunch_if_small_stack() -> i32;
+    fn ferail_aros_check_stack() -> i32;
     fn ferail_aros_prepare_process();
 }
 
@@ -29,14 +29,13 @@ fn main() {
     #[cfg(target_os = "aros")]
     {
         // SAFETY: plain DOS calls on the calling process; see the C file.
-        let rc = unsafe { ferail_aros_relaunch_if_small_stack() };
-        if rc >= 0 {
+        let rc = unsafe { ferail_aros_check_stack() };
+        if rc != 0 {
             std::process::exit(rc);
         }
         unsafe { ferail_aros_prepare_process() };
     }
-    // The relaunch parent above cannot have submitted clipboard work. The
-    // actual native command owns this guard until boot::run_gui returns, so
+    // The command owns this guard until boot::run_gui returns, so
     // no clipboard task can execute code after AROS unloads this module.
     #[cfg(target_os = "aros")]
     let _clipboard_session = ferail_gpui::platform_shell::FileClipboardSession::default();
