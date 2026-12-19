@@ -8,6 +8,10 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **The Tags menu shows the colours.** Each tag in the context menu is a
+  coloured dot beside its name instead of the name alone. A tag carried by
+  only some of the selected files is marked with a dash.
+
 ## 0.8.3 - 2026-12-19
 
 - **Saved searches: keep a search in the sidebar, and it keeps itself up to

@@ -318,11 +318,14 @@ target of the click: the selection when the clicked row belongs to it, the
 clicked row otherwise. The states come from the listing's row-parallel
 `tags` cache (`file_list::tag_group_states`), never from the disk:
 
+Each row is the tag's colour as a swatch followed by its name
+(`file_list::tag_menu_row`), led by a state mark:
+
 | State over the target | Menu row | A click |
 | --- | --- | --- |
 | Every item carries the tag | checkmark | removes it from all |
-| Some items carry it | no checkmark, label *Red (some items)* | adds it to the rest |
-| No item carries it | no checkmark | adds it to all |
+| Some items carry it | dash, label *Red (some items)* | adds it to the rest |
+| No item carries it | no mark | adds it to all |
 
 A click therefore always leaves the target in one state
 (`shell::file_ops::apply_tag_to_group`, on a worker, which reads each

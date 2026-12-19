@@ -4443,28 +4443,26 @@ impl TableDelegate for FileListDelegate {
             let applied_tag_names: Vec<String> =
                 applied_tags.iter().map(|c| c.name().to_string()).collect();
             let tags_submenu = PopupMenu::build(window, cx, move |m, _w, _c| {
-                let rows: [(SharedString, Box<dyn gpui::Action>); 7] = [
-                    (tr!("Red"), Box::new(ToggleTagRed)),
-                    (tr!("Orange"), Box::new(ToggleTagOrange)),
-                    (tr!("Yellow"), Box::new(ToggleTagYellow)),
-                    (tr!("Green"), Box::new(ToggleTagGreen)),
-                    (tr!("Blue"), Box::new(ToggleTagBlue)),
-                    (tr!("Purple"), Box::new(ToggleTagPurple)),
-                    (tr!("Gray"), Box::new(ToggleTagGray)),
+                use ferail_core::commands::TagColor;
+                let rows: [(TagColor, SharedString, Box<dyn gpui::Action>); 7] = [
+                    (TagColor::Red, tr!("Red"), Box::new(ToggleTagRed)),
+                    (TagColor::Orange, tr!("Orange"), Box::new(ToggleTagOrange)),
+                    (TagColor::Yellow, tr!("Yellow"), Box::new(ToggleTagYellow)),
+                    (TagColor::Green, tr!("Green"), Box::new(ToggleTagGreen)),
+                    (TagColor::Blue, tr!("Blue"), Box::new(ToggleTagBlue)),
+                    (TagColor::Purple, tr!("Purple"), Box::new(ToggleTagPurple)),
+                    (TagColor::Gray, tr!("Gray"), Box::new(ToggleTagGray)),
                 ];
                 let mut m = m;
-                for ((label, action), group) in rows.into_iter().zip(tag_groups) {
-                    m = match group {
-                        TagGroup::All => m.menu_with_check(label, true, action),
-                        TagGroup::None => m.menu_with_check(label, false, action),
-                        // Unchecked and named as partial: a click gives
-                        // the tag to the rest of the selection.
-                        TagGroup::Some => m.menu_with_check(
-                            tr!("{tag} (some items)", tag = label),
-                            false,
-                            action,
-                        ),
+                for ((color, label, action), group) in rows.into_iter().zip(tag_groups) {
+                    // Swatch and name, with the partial state spelled out.
+                    let name = match group {
+                        TagGroup::Some => tr!("{tag} (some items)", tag = label),
+                        TagGroup::All | TagGroup::None => label,
                     };
+                    m = m.menu_element(action, move |_window, cx| {
+                        tag_menu_row(color, group, name.clone(), cx)
+                    });
                 }
                 // Pin each applied tag to the sidebar. Closure items add the
                 // Tag favorite directly through the process-global entity,
@@ -4724,6 +4722,38 @@ pub(crate) enum TagGroup {
     None,
     Some,
     All,
+}
+
+/// One row of the Tags submenu: the state of the click target (a check
+/// when every item carries the tag, a dash when only some do), the tag's
+/// colour as a swatch, then its name.
+fn tag_menu_row(
+    color: ferail_core::commands::TagColor,
+    group: TagGroup,
+    name: SharedString,
+    cx: &App,
+) -> Div {
+    use gpui_component::{Icon, IconName, Sizable as _};
+    let state = match group {
+        TagGroup::All => Icon::new(IconName::Check),
+        TagGroup::Some => Icon::new(IconName::Minus),
+        TagGroup::None => Icon::empty(),
+    };
+    gpui_component::h_flex()
+        .flex_1()
+        .items_center()
+        .gap_2()
+        .child(state.xsmall())
+        .child(
+            div()
+                .size(gpui::rems(0.875))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(tag_color_rgba(color))
+                .border_1()
+                .border_color(cx.theme().border),
+        )
+        .child(div().flex_1().child(name))
 }
 
 /// Past this many listed rows the tag states come from the clicked row

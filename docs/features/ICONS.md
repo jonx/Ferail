@@ -258,6 +258,7 @@ marks paths that resolve from `gpui-component-assets`; everything else is local.
 | Verify Integrity report header | `icons/hard-drive.svg` ↑ | Lucide `hard-drive`, from the spare upstream pool. | `IntegrityView` report header |
 | Verify checksum manifest | `icons/check.svg` ↑ | Lucide `check` | `VerifyView` report header |
 | Smaller / larger icons | `icons/minus.svg` / `plus.svg` ↑ | Lucide | render.rs `title_bar` |
+| Tags submenu state: every item / some items | `icons/check.svg` / `minus.svg` ↑ | Lucide. State marks beside the colour swatch, not command glyphs; the swatch is a drawn disc in the tag's colour (`file_list::tag_color_rgba`), not an asset. | file_list.rs `tag_menu_row` |
 | Reset icon size | `icons/undo-2.svg` | Lucide `undo-2` (from the spare upstream pool, stroke 2: it sits in the all-upstream ±/ellipsis cluster, so the heavier weight is the consistent one here). A revert arrow, not a refresh circle: `nav/refresh.svg` is the Refresh *command* two buttons away and the two must not read alike. Grid view only, beside the −/＋ stepper it undoes. | render.rs `title_bar` |
 | Overflow menu | `icons/ellipsis.svg` ↑ | Lucide | render.rs:1668 |
 | Column sort header | `IconName::SortAscending` / `SortDescending` / `ChevronsUpDown` ↑ | Lucide | multi_table/state.rs:1509 |
