@@ -1748,6 +1748,7 @@
       "one": "{summary}, {n} saltato",
       "other": "{summary}, {n} saltati"
     },
+    "{tag} (some items)": "{tag} (alcuni elementi)",
     "{which} (U+{code})": "{which} (U+{code})",
     "{width} × {height} · {similarity}": "{width} × {height} · {similarity}",
     "· {n} conflict": {

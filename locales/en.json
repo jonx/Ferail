@@ -1935,6 +1935,7 @@
       "one": "{summary}, {n} skipped",
       "other": "{summary}, {n} skipped"
     },
+    "{tag} (some items)": "{tag} (some items)",
     "{which} (U+{code})": "{which} (U+{code})",
     "{width} × {height} · {similarity}": "{width} × {height} · {similarity}",
     "· {n} conflict": {

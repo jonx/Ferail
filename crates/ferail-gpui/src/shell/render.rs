@@ -749,7 +749,7 @@ impl Shell {
                 guides,
                 is_expandable: child.has_subdirs,
                 is_expanded,
-                is_active: self.tree_row_active(&child.path, &current),
+                is_active: self.tree_row_active(&child.path, current),
                 capacity: None,
                 icon: TreeRowIcon::Folder,
                 favorited,

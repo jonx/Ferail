@@ -1936,6 +1936,7 @@
       "one": "{summary}, {n} übersprungen",
       "other": "{summary}, {n} übersprungen"
     },
+    "{tag} (some items)": "{tag} (einige Objekte)",
     "{which} (U+{code})": "{which} (U+{code})",
     "{width} × {height} · {similarity}": "{width} × {height} · {similarity}",
     "· {n} conflict": {

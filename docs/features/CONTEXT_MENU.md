@@ -313,12 +313,22 @@ its own slot counter.
 
 ## Tags
 
-Reads the cursor entry's tags synchronously when right-click fires (one
-Cocoa hop per path). The seven canonical colour tags render with their
-emoji (🔴 🟠 🟡 🟢 🔵 🟣 ⚪) so AppKit picks up native colour rendering
-without us painting attributed strings. Currently-set tags get a
-checkmark. Toggling applies to the whole resolved selection. Round-trips
-with Finder via Launch Services.
+The submenu lists the seven canonical colour tags and describes the whole
+target of the click: the selection when the clicked row belongs to it, the
+clicked row otherwise. The states come from the listing's row-parallel
+`tags` cache (`file_list::tag_group_states`), never from the disk:
+
+| State over the target | Menu row | A click |
+| --- | --- | --- |
+| Every item carries the tag | checkmark | removes it from all |
+| Some items carry it | no checkmark, label *Red (some items)* | adds it to the rest |
+| No item carries it | no checkmark | adds it to all |
+
+A click therefore always leaves the target in one state
+(`shell::file_ops::apply_tag_to_group`, on a worker, which reads each
+file's tags and rewrites only the files that change). Past 100.000 listed
+rows the states describe the clicked row alone, so the menu opens without
+a pass over the listing. Tags round-trip with Finder.
 
 ## Open Terminal Here
 

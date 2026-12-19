@@ -4106,13 +4106,15 @@ impl TableDelegate for FileListDelegate {
         // PopupMenu::build. Each colour is a `menu_with_check` so
         // applied tags render with a leading checkmark. Click
         // toggles via the ToggleTagX action.
-        let tag_red_on = applied_tags.contains(&ferail_core::commands::TagColor::Red);
-        let tag_orange_on = applied_tags.contains(&ferail_core::commands::TagColor::Orange);
-        let tag_yellow_on = applied_tags.contains(&ferail_core::commands::TagColor::Yellow);
-        let tag_green_on = applied_tags.contains(&ferail_core::commands::TagColor::Green);
-        let tag_blue_on = applied_tags.contains(&ferail_core::commands::TagColor::Blue);
-        let tag_purple_on = applied_tags.contains(&ferail_core::commands::TagColor::Purple);
-        let tag_gray_on = applied_tags.contains(&ferail_core::commands::TagColor::Gray);
+        // Over the whole selection the click will act on: a tag every
+        // target carries is checked, one only some carry is marked so.
+        let tag_groups = tag_group_states(
+            &self.entries,
+            &self.tags,
+            &self.selected_set,
+            self.selection_all,
+            row_ix,
+        );
 
         // Availability over the resolved target set (the same set the
         // handler will act on), routed through `Availability`. Anchor
@@ -4441,14 +4443,29 @@ impl TableDelegate for FileListDelegate {
             let applied_tag_names: Vec<String> =
                 applied_tags.iter().map(|c| c.name().to_string()).collect();
             let tags_submenu = PopupMenu::build(window, cx, move |m, _w, _c| {
-                let mut m = m
-                    .menu_with_check(tr!("Red"), tag_red_on, Box::new(ToggleTagRed))
-                    .menu_with_check(tr!("Orange"), tag_orange_on, Box::new(ToggleTagOrange))
-                    .menu_with_check(tr!("Yellow"), tag_yellow_on, Box::new(ToggleTagYellow))
-                    .menu_with_check(tr!("Green"), tag_green_on, Box::new(ToggleTagGreen))
-                    .menu_with_check(tr!("Blue"), tag_blue_on, Box::new(ToggleTagBlue))
-                    .menu_with_check(tr!("Purple"), tag_purple_on, Box::new(ToggleTagPurple))
-                    .menu_with_check(tr!("Gray"), tag_gray_on, Box::new(ToggleTagGray));
+                let rows: [(SharedString, Box<dyn gpui::Action>); 7] = [
+                    (tr!("Red"), Box::new(ToggleTagRed)),
+                    (tr!("Orange"), Box::new(ToggleTagOrange)),
+                    (tr!("Yellow"), Box::new(ToggleTagYellow)),
+                    (tr!("Green"), Box::new(ToggleTagGreen)),
+                    (tr!("Blue"), Box::new(ToggleTagBlue)),
+                    (tr!("Purple"), Box::new(ToggleTagPurple)),
+                    (tr!("Gray"), Box::new(ToggleTagGray)),
+                ];
+                let mut m = m;
+                for ((label, action), group) in rows.into_iter().zip(tag_groups) {
+                    m = match group {
+                        TagGroup::All => m.menu_with_check(label, true, action),
+                        TagGroup::None => m.menu_with_check(label, false, action),
+                        // Unchecked and named as partial: a click gives
+                        // the tag to the rest of the selection.
+                        TagGroup::Some => m.menu_with_check(
+                            tr!("{tag} (some items)", tag = label),
+                            false,
+                            action,
+                        ),
+                    };
+                }
                 // Pin each applied tag to the sidebar. Closure items add the
                 // Tag favorite directly through the process-global entity,
                 // no per-tag action needed (writes are off the paint path).
@@ -4699,6 +4716,62 @@ pub fn spawn_open_with_warm(
         });
     })
     .detach();
+}
+
+/// How much of a selection carries one tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TagGroup {
+    None,
+    Some,
+    All,
+}
+
+/// Past this many listed rows the tag states come from the clicked row
+/// alone: the menu must open at once, and finding the selected rows means
+/// one pass over the listing.
+const TAG_GROUP_SCAN_ROWS: usize = 100_000;
+
+/// The state of each of the seven tags (in [`TagColor::ALL`] order) over
+/// what a click in the Tags submenu will act on: the selection when the
+/// clicked row is part of it, else the clicked row. Reads the row-parallel
+/// `tags` cache only.
+///
+/// [`TagColor::ALL`]: ferail_core::commands::TagColor::ALL
+fn tag_group_states(
+    entries: &[FileEntry],
+    tags: &[Vec<ferail_core::commands::TagColor>],
+    selected: &HashSet<NodeId>,
+    selection_all: bool,
+    row_ix: usize,
+) -> [TagGroup; 7] {
+    let is_selected = |id: NodeId| selected.contains(&id) != selection_all;
+    let anchor_selected = entries.get(row_ix).is_some_and(|e| is_selected(e.id));
+    let mut carrying = [0usize; 7];
+    let mut total = 0usize;
+    let mut count = |row: usize| {
+        total += 1;
+        if let Some(row_tags) = tags.get(row) {
+            for (slot, color) in ferail_core::commands::TagColor::ALL.iter().enumerate() {
+                if row_tags.contains(color) {
+                    carrying[slot] += 1;
+                }
+            }
+        }
+    };
+    if anchor_selected && entries.len() <= TAG_GROUP_SCAN_ROWS {
+        for (row, entry) in entries.iter().enumerate() {
+            if is_selected(entry.id) {
+                count(row);
+            }
+        }
+    } else {
+        count(row_ix);
+    }
+    carrying.map(|n| match n {
+        0 => TagGroup::None,
+        n if n == total => TagGroup::All,
+        _ => TagGroup::Some,
+    })
 }
 
 /// Populate an Open-With submenu from the cache order used by the dispatch
@@ -5705,6 +5778,30 @@ mod menu_targets_tests {
         ids.iter()
             .map(|id| NodeId::from_raw(*id).unwrap())
             .collect()
+    }
+
+    /// The Tags submenu describes the whole selection a click acts on:
+    /// checked when every target carries the tag, partial when some do.
+    #[test]
+    fn tag_states_describe_the_selection_not_the_clicked_row() {
+        use ferail_core::commands::TagColor::{Blue, Green, Red};
+        let rows = rows();
+        // notes.txt: red + green; bundle.zip: red; sub: blue.
+        let tags = vec![vec![Red, Green], vec![Red], vec![Blue]];
+        let state = |selected: &[u64], all: bool, row: usize| {
+            let s = super::tag_group_states(&rows, &tags, &selection(selected), all, row);
+            // Red, Green and Blue slots of `TagColor::ALL`.
+            (s[0], s[3], s[4])
+        };
+        use super::TagGroup::{All, None, Some};
+        // The two files: red on both, green on one, blue on neither.
+        assert_eq!(state(&[1, 2], false, 1), (All, Some, None));
+        // Everything selected (select-all with no exceptions).
+        assert_eq!(state(&[], true, 0), (Some, Some, Some));
+        // A right-click outside the selection acts on that row alone.
+        assert_eq!(state(&[1, 2], false, 2), (None, None, All));
+        // A single row is never partial.
+        assert_eq!(state(&[1], false, 0), (All, All, None));
     }
 
     fn targets(caps: Vec<TargetCap>) -> MenuTargets {

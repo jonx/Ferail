@@ -1615,6 +1615,7 @@
       "one": "{summary}, pominięto {n}",
       "other": "{summary}, pominięto {n}"
     },
+    "{tag} (some items)": "{tag} (niektóre elementy)",
     "{which} (U+{code})": "{which} (U+{code})",
     "{width} × {height} · {similarity}": "{width} × {height} · {similarity}",
     "· {n} conflict": {

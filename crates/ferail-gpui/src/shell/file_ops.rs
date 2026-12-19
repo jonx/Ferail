@@ -2606,23 +2606,7 @@ impl Shell {
             let (done, failures) = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut done = 0usize;
-                    let mut failures: Vec<ferail_fs_native::file_ops::FileOpError> = Vec::new();
-                    for path in &paths {
-                        match crate::platform_shell::toggle_tag(path, color) {
-                            Ok(()) => done += 1,
-                            // Stringly-typed platform error: classify it
-                            // so the report shares the one advice table.
-                            Err(e) => {
-                                failures.push(ferail_fs_native::file_ops::FileOpError::other(
-                                    path,
-                                    super::classify_error_text(&e),
-                                    e,
-                                ))
-                            }
-                        }
-                    }
-                    (done, failures)
+                    apply_tag_to_group(&paths, color)
                 })
                 .await;
             if !failures.is_empty() {
@@ -6063,6 +6047,50 @@ impl Shell {
     }
 }
 
+/// Toggle `color` over a selection with one outcome for all of it, as in
+/// Finder: remove the tag when every item has it, otherwise give it to the
+/// ones that lack it. Flipping each item on its own would swap the tag
+/// around a mixed selection instead of applying it. Returns how many items
+/// are in the wanted state and the ones that could not be changed.
+/// Blocking (one xattr read per item, one write per changed item).
+fn apply_tag_to_group(
+    paths: &[PathBuf],
+    color: ferail_core::commands::TagColor,
+) -> (usize, Vec<ferail_fs_native::file_ops::FileOpError>) {
+    let carrying: Vec<bool> = paths
+        .iter()
+        .map(|path| crate::platform_shell::read_canonical_tags(path).contains(&color))
+        .collect();
+    let mut done = 0usize;
+    let mut failures = Vec::new();
+    for (path, flip) in paths.iter().zip(tag_flips(&carrying)) {
+        if !flip {
+            done += 1;
+            continue;
+        }
+        match crate::platform_shell::toggle_tag(path, color) {
+            Ok(()) => done += 1,
+            // Stringly-typed platform error: classify it so the report
+            // shares the one advice table.
+            Err(e) => failures.push(ferail_fs_native::file_ops::FileOpError::other(
+                path,
+                super::classify_error_text(&e),
+                e,
+            )),
+        }
+    }
+    (done, failures)
+}
+
+/// Which items of a selection must have a tag flipped so that the whole
+/// selection ends in one state: `carrying[i]` says whether item `i` has the
+/// tag now. All carrying it means remove from all; otherwise add it to
+/// those without.
+fn tag_flips(carrying: &[bool]) -> Vec<bool> {
+    let remove = !carrying.is_empty() && carrying.iter().all(|has| *has);
+    carrying.iter().map(|has| *has == remove).collect()
+}
+
 /// The running-phase task label for a transfer, "Moving *D4Mac* to
 /// *Backup*…", as a whole translated sentence per mode, so word order is
 /// the translator's call. `what` is the already-built noun (a name marked
@@ -6216,6 +6244,51 @@ fn empty_trash_progress_label(progress: &ferail_fs_native::trash_empty::EmptyPro
 
 #[cfg(test)]
 mod transfer_rate_tests {
+    /// A tag click leaves the whole selection in one state.
+    #[test]
+    fn a_tag_is_applied_to_a_mixed_selection_and_removed_from_a_uniform_one() {
+        use super::tag_flips;
+        // Mixed: only the items without the tag change, so all end with it.
+        assert_eq!(tag_flips(&[true, false, false]), vec![false, true, true]);
+        // None carry it: all gain it.
+        assert_eq!(tag_flips(&[false, false]), vec![true, true]);
+        // All carry it: all lose it.
+        assert_eq!(tag_flips(&[true, true]), vec![true, true]);
+        assert!(tag_flips(&[]).is_empty());
+    }
+
+    /// The same rule against the real Finder tags of real files.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_tag_click_gives_real_files_one_state() {
+        use ferail_core::commands::TagColor::{Green, Red};
+        let dir = std::env::temp_dir().join(format!("ferail-tags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<std::path::PathBuf> = ["a", "b", "c"].iter().map(|n| dir.join(n)).collect();
+        for path in &paths {
+            std::fs::write(path, b"x").unwrap();
+        }
+        let tags = |path: &std::path::Path| crate::platform_shell::read_canonical_tags(path);
+        // `a` starts red and green; the others have nothing.
+        crate::platform_shell::toggle_tag(&paths[0], Red).unwrap();
+        crate::platform_shell::toggle_tag(&paths[0], Green).unwrap();
+
+        // Mixed selection: red goes to all, and `a` keeps it and its green.
+        let (done, failures) = super::apply_tag_to_group(&paths, Red);
+        assert_eq!((done, failures.len()), (3, 0));
+        assert!(paths.iter().all(|p| tags(p).contains(&Red)));
+        assert!(tags(&paths[0]).contains(&Green));
+        assert!(!tags(&paths[1]).contains(&Green));
+
+        // Uniform selection: red leaves all, green stays where it was.
+        let (done, failures) = super::apply_tag_to_group(&paths, Red);
+        assert_eq!((done, failures.len()), (3, 0));
+        assert!(paths.iter().all(|p| !tags(p).contains(&Red)));
+        assert!(tags(&paths[0]).contains(&Green));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::{round_eta, trimmed_window_rate};
     use std::collections::VecDeque;
     use std::time::{Duration, Instant};

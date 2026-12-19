@@ -8,6 +8,14 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Tagging several files at once does what the menu says.** With some of
+  the selected files already carrying a tag, choosing that tag swapped it:
+  files that had it lost it and the others gained it. It now adds the tag to
+  the files that lack it, and removes it only when every selected file has
+  it. The Tags submenu also describes the whole selection instead of the
+  clicked file: a checkmark when all carry the tag, *(some items)* when only
+  part of them do.
+
 - **Show in Sidebar.** A new command in the file context menu and the
   palette unfolds the sidebar tree down to the selected folder, or to the
   folder holding the selected file, and highlights it. Useful from a search

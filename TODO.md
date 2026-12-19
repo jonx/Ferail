@@ -165,11 +165,6 @@ Net-new, but each sits on plumbing that already exists.
   The overrides persist beside the existing menu preferences
   (`menu_plan::prefs`), keyed by stable command id and type name, and a reset
   returns to the built-in table.
-- Tags checkmarks over a multi-selection read only the clicked row's `tags`
-  while the toggle applies to the whole resolved selection. Make them a true
-  group state (✓ applied to all targets, mixed for partial) by projecting
-  per-target tag sets into `TargetCap` and reading them through
-  `MenuTargets::all`, mirroring the bulk/anchor model Clear Quarantine uses.
 
 ## File ops, Trash and drag
 
