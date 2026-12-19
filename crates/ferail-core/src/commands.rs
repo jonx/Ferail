@@ -683,19 +683,19 @@ const CATALOGUE: &[CommandSpec] = &[
     // own label, so individual items just say "Light" / "Dark" / etc.
     CommandSpec {
         id: CommandId("view.theme_light"),
-        title: msgid!("Light"),
+        title: msgid!("Light Theme"),
         category: Category::View,
         shortcuts: &[],
     },
     CommandSpec {
         id: CommandId("view.theme_dark"),
-        title: msgid!("Dark"),
+        title: msgid!("Dark Theme"),
         category: Category::View,
         shortcuts: &[],
     },
     CommandSpec {
         id: CommandId("view.theme_system"),
-        title: msgid!("Match System"),
+        title: msgid!("Match System Theme"),
         category: Category::View,
         shortcuts: &[],
     },

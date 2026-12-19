@@ -8,6 +8,13 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Eighteen more commands run from the command palette.** They were listed
+  but greyed out: the three themes, About, Check for Updates, New Window,
+  Cut, Close Results, Private Mode, the sidebar size and order, Open
+  Terminal Here, Clear Quarantine and the project page among them. The
+  themes are named *Light Theme*, *Dark Theme* and *Match System Theme* so
+  they can be found by typing "theme".
+
 - **Remove Location Data.** A new command in the file context menu, the File
   menu and the command palette erases where a photo was taken from JPEG and
   TIFF files: the GPS coordinates, and the city, region and country names

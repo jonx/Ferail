@@ -101,9 +101,59 @@ fn action_for_command(id: ferail_core::commands::CommandId) -> Option<Box<dyn gp
         "view.compare_folders" => Box::new(crate::shell::CompareFolders),
         "window.prev_tab" => Box::new(PrevTab),
         "window.bring_all_to_front" => Box::new(crate::boot::BringAllToFront),
+        "window.new_window" => Box::new(crate::boot::NewWindow),
+        "app.about" => Box::new(crate::boot::OpenAbout),
+        "app.check_updates" => Box::new(crate::boot::CheckForUpdates),
+        "help.github" => Box::new(crate::boot::OpenProjectPage),
+        "view.theme_light" => Box::new(crate::boot::ThemeLight),
+        "view.theme_dark" => Box::new(crate::boot::ThemeDark),
+        "view.theme_system" => Box::new(crate::boot::ThemeSystem),
+        "view.toggle_private" => Box::new(crate::private_mode::TogglePrivateMode),
+        "view.cycle_sidebar_size" => Box::new(CycleSidebarSize),
+        "view.reset_sidebar_order" => Box::new(ResetSidebarOrder),
+        "view.close_results" => Box::new(CloseToolResult),
+        "disk_usage.open_in_window" => Box::new(PopOutDiskUsage),
+        "file.cut" => Box::new(CutFiles),
+        "file.open_terminal_here" => Box::new(OpenTerminalHere),
+        "file.clear_quarantine" => Box::new(ClearQuarantine),
+        // The same keys the file list answers to.
+        "selection.collapse_or_parent" => Box::new(NavigateParent),
+        "selection.expand_or_first_child" => Box::new(OpenSelected),
+        "selection.dismiss" => Box::new(ClearFilter),
         _ => return None,
     })
 }
+
+/// Catalogue commands the palette lists without running, each for a reason.
+/// A command belongs here or in [`action_for_command`], never in neither:
+/// `tests::every_command_is_runnable_or_deliberately_not` holds the two
+/// lists together as the catalogue grows.
+#[cfg(test)]
+const NOT_RUNNABLE_FROM_THE_PALETTE: &[&str] = &[
+    // Act inside the Disk Usage view, on its own selection and options.
+    "disk_usage.refresh",
+    "disk_usage.zoom_out",
+    "disk_usage.zoom_into",
+    "disk_usage.toggle_topn",
+    "disk_usage.toggle_packages",
+    "disk_usage.toggle_follow_navigation",
+    "disk_usage.coloring_category",
+    "disk_usage.coloring_age",
+    "disk_usage.coloring_depth",
+    "disk_usage.size_apparent",
+    "disk_usage.size_allocated",
+    // Need an argument the palette cannot supply: a tag, an application.
+    "file.set_tag",
+    "file.clear_tags",
+    "file.open_with_app",
+    "file.share",
+    // One toggle serves both in the menus ("Add to Favorites"); as two
+    // palette commands each would sometimes do the opposite of its name.
+    "file.pin_to_favorites",
+    "file.remove_from_favorites",
+    // Not built.
+    "view.cycle_focus",
+];
 
 fn command_groups() -> Vec<CommandGroup> {
     let mut groups: Vec<(Category, Vec<CommandItem>)> = Vec::new();
@@ -299,5 +349,38 @@ pub fn format_shortcut(s: &Shortcut) -> String {
         }
         out.push_str(&key_label);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Named imports: a glob would bring in gpui's own `test` attribute.
+    use super::{NOT_RUNNABLE_FROM_THE_PALETTE, action_for_command, all_commands};
+
+    /// A command added to the catalogue shows up in the palette. It must
+    /// either run from there or be listed, with its reason, as one that
+    /// cannot: otherwise it sits there disabled and nobody decided so.
+    #[test]
+    fn every_command_is_runnable_or_deliberately_not() {
+        for spec in all_commands() {
+            let runnable = action_for_command(spec.id).is_some();
+            let excused = NOT_RUNNABLE_FROM_THE_PALETTE.contains(&spec.id.0);
+            assert!(
+                runnable != excused,
+                "{}: {}",
+                spec.id.0,
+                if runnable {
+                    "runs from the palette, remove it from NOT_RUNNABLE_FROM_THE_PALETTE"
+                } else {
+                    "has no palette action; map it in action_for_command or list why not"
+                }
+            );
+        }
+        for id in NOT_RUNNABLE_FROM_THE_PALETTE {
+            assert!(
+                all_commands().iter().any(|spec| spec.id.0 == *id),
+                "{id} is not a catalogue command"
+            );
+        }
     }
 }

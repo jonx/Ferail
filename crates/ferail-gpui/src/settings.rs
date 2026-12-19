@@ -3318,32 +3318,32 @@ fn theme_tile_strip() -> impl IntoElement {
     ])
 }
 
+/// Switch the theme and remember the choice: the Settings tiles and the
+/// palette's theme commands both land here. `cx.refresh_windows()` repaints
+/// every open window with the new palette.
+pub fn apply_theme_pref(pref: ThemePref, cx: &mut App) {
+    persist_theme_pref(pref.as_str());
+    let resolved = pref.resolve(cx);
+    #[cfg(target_os = "linux")]
+    {
+        cx.set_global(FollowSystemTheme(pref == ThemePref::System));
+        crate::shell::set_system_theme_pending(matches!(resolved, ThemeMode::Dark));
+    }
+    Theme::change(resolved, None, cx);
+    // Match native chrome across all windows to the new theme.
+    crate::platform_shell::set_app_appearance(matches!(
+        resolved,
+        gpui_component::ThemeMode::Dark
+    ));
+    cx.refresh_windows();
+}
+
 fn theme_tile(pref: ThemePref) -> impl IntoElement {
     let id = ElementId::Name(format!("theme-tile-{}", pref.as_str()).into());
     div()
         .id(id)
         .cursor_pointer()
-        .on_click(move |_, window, cx| {
-            persist_theme_pref(pref.as_str());
-            // Pass `Some(window)` so this window repaints with the
-            // new palette immediately; `Theme::change` only refreshes
-            // when given a Window. `cx.refresh_windows()` propagates
-            // the same change to any other open window (e.g. the
-            // main Shell while Settings is open in a second window).
-            let resolved = pref.resolve(cx);
-            #[cfg(target_os = "linux")]
-            {
-                cx.set_global(FollowSystemTheme(pref == ThemePref::System));
-                crate::shell::set_system_theme_pending(matches!(resolved, ThemeMode::Dark));
-            }
-            Theme::change(resolved, Some(window), cx);
-            // Match native chrome across all windows to the new theme.
-            crate::platform_shell::set_app_appearance(matches!(
-                resolved,
-                gpui_component::ThemeMode::Dark
-            ));
-            cx.refresh_windows();
-        })
+        .on_click(move |_, _window, cx| apply_theme_pref(pref, cx))
         .child(theme_tile_body(pref))
 }
 

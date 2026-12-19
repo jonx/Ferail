@@ -41,7 +41,18 @@ static DEV_QUIT_CLEANUP: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 //                       other apps'. See `bring_all_to_front`.
 actions!(
     app,
-    [Quit, OpenAbout, CheckForUpdates, NewWindow, BringAllToFront]
+    [
+        Quit,
+        OpenAbout,
+        CheckForUpdates,
+        NewWindow,
+        BringAllToFront,
+        /// Open the project page in the browser.
+        OpenProjectPage,
+        ThemeLight,
+        ThemeDark,
+        ThemeSystem
+    ]
 );
 
 /// Window ▸ <secondary window> slots. gpui's `actions!` only makes unit
@@ -405,6 +416,7 @@ pub fn run_gui(args: screenshot::Args) {
         // works with zero windows (after the last window closes the
         // process stays resident, Cmd+N reopens).
         cx.bind_keys([KeyBinding::new("secondary-n", NewWindow, None)]);
+        install_palette_app_actions(cx);
         cx.on_action(|_: &NewWindow, cx| {
             if crate::private_mode::blocks_normal_actions() {
                 return;
@@ -788,6 +800,24 @@ fn open_shell_window_then(
 /// Per-item dynamic disable (e.g. Move to Trash when nothing is
 /// selected) is deferred to a polish iter: the action handler
 /// no-ops silently in that case today.
+/// App-level commands that only the palette reaches: the project page and
+/// the three themes (the same switch as the tiles in Settings, Appearance).
+/// Shared with the screenshot harness so a capture can run them.
+pub(crate) fn install_palette_app_actions(cx: &mut App) {
+    cx.on_action(|_: &OpenProjectPage, cx| {
+        cx.open_url("https://github.com/jonx/Ferail");
+    });
+    cx.on_action(|_: &ThemeLight, cx| {
+        crate::settings::apply_theme_pref(crate::settings::ThemePref::Light, cx)
+    });
+    cx.on_action(|_: &ThemeDark, cx| {
+        crate::settings::apply_theme_pref(crate::settings::ThemePref::Dark, cx)
+    });
+    cx.on_action(|_: &ThemeSystem, cx| {
+        crate::settings::apply_theme_pref(crate::settings::ThemePref::System, cx)
+    });
+}
+
 pub(crate) fn install_app_menus(cx: &mut App) {
     // Show Desktop is gated on the private Dock symbol resolving on a
     // supported macOS. Resolving here also warms the cache before the

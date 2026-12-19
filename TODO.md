@@ -34,11 +34,6 @@ here and let [CHANGELOG.md](CHANGELOG.md) and git history carry the record.
   over each other during a fast scroll, yet clicking selects the correct row,
   so this is paint, not layout or hit-testing. Not reproduced headlessly yet;
   needs a capture of a real scroll on the reporter's machine.
-- **36 catalogue commands have no palette action.** `action_for_command` in
-  `keyboard_help.rs` maps 68 of 104 `CommandId`s; the rest render disabled, so
-  the palette shows commands it cannot run. Most are context-only (tag colours,
-  Open With slots) and correctly disabled, but the list has not been audited
-  since the catalogue grew.
 
 ## Highest priority
 
