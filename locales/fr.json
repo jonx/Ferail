@@ -1888,7 +1888,7 @@
       "one": "il y a {n} seconde",
       "other": "il y a {n} secondes"
     },
-    "{n} selected  {size}": "{n} sélectionné {size}",
+    "{n} selected  {size}": "{n} sélectionnés  {size}",
     "{n} similar-image group · {size} reclaimable": {
       "one": "{n} groupe d’images similaires · {size} récupérable",
       "other": "{n} groupes d’images similaires · {size} récupérables"

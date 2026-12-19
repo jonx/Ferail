@@ -8,6 +8,15 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Disk Usage: the bottom of the map is no longer cut off, and every
+  selected duplicate is outlined.** When the header took two lines, on a
+  narrower window or with the duplicates or changes line showing, the map
+  was drawn taller than its space and its last rows of tiles slid under the
+  legend, selection border included. The map now takes exactly the room
+  left to it. A selected tile only a few pixels thin showed as a stray dark
+  line, and a selected file too small to have a tile left its folder with
+  a border hidden by its content: both now get a visible outline.
+
 - **Rename from the Get Info window.** The name at the top of the window
   was plain text. Click it, or press F2 (Return on macOS), to edit it in
   place, with the part before the extension selected. Return or a click

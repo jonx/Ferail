@@ -501,6 +501,10 @@ pub struct DiskUsageView {
     /// measured container so docked DU does not assume it owns the whole
     /// shell window.
     host_size: Option<(f32, f32)>,
+    /// The space the layout gives the treemap, measured from its cell on
+    /// prepaint. The header wraps and gains a line with the window width
+    /// and the active mode, so its height cannot be known ahead of layout.
+    treemap_slot: Option<(f32, f32)>,
 
     focus_handle: FocusHandle,
 
@@ -591,6 +595,8 @@ struct FilterProjection {
 
 const TOPN_CAP: usize = 50;
 const TOPN_PANEL_WIDTH: f32 = 240.0;
+/// Padding of the cell holding the treemap, on each side.
+const TREEMAP_CELL_PADDING: f32 = 8.0;
 
 fn node_matches_text_filter(
     expr: &ferail_core::filter_expr::FilterExpr,
@@ -850,6 +856,7 @@ impl DiskUsageView {
             dock_owner,
             host: ToolHostContext::Windowed,
             host_size: None,
+            treemap_slot: None,
             focus_handle: cx.focus_handle(),
             history: HistoryState::Waiting,
             history_generation: 0,
@@ -1438,6 +1445,15 @@ impl DiskUsageView {
             return;
         }
         self.host_size = Some(next);
+        cx.notify();
+    }
+
+    fn update_treemap_slot(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
+        let next = (width.round(), height.round());
+        if self.treemap_slot == Some(next) {
+            return;
+        }
+        self.treemap_slot = Some(next);
         cx.notify();
     }
 
@@ -3538,6 +3554,34 @@ impl DiskUsageView {
             );
             container = container.child(rect);
         }
+        // Two selections do not read from the tile's own border, so they
+        // are outlined again above every tile. A selected folder that draws
+        // its children keeps only the thin ring around them, the children
+        // paint over the rest: that is where a selection lands when the
+        // selected file is too small or too deep to have a tile. And a
+        // selected sliver a few pixels thin is all border, a stray line
+        // rather than a selection: it gets a ring wide enough to see. The
+        // outlines have no hitbox, so clicks and hover reach the tiles.
+        let outline = cx.theme().primary;
+        for r in self
+            .rects_cache
+            .iter()
+            .filter(|r| r.width >= 1.0 && r.height >= 1.0 && visible_selection.contains(&r.node_id))
+        {
+            let Some((x, y, width, height)) = selection_outline(r, (w, h)) else {
+                continue;
+            };
+            container = container.child(
+                div()
+                    .absolute()
+                    .top(px(y))
+                    .left(px(x))
+                    .w(px(width))
+                    .h(px(height))
+                    .border_2()
+                    .border_color(outline),
+            );
+        }
         if du_profile() {
             // Paints after every rect: elapsed covers element build, taffy
             // layout, prepaint and the rect paint pass of this frame.
@@ -4115,14 +4159,35 @@ impl Render for DiskUsageView {
             .host_size
             .unwrap_or((viewport.width.as_f32(), viewport.height.as_f32()));
         let side_width = if topn_visible { TOPN_PANEL_WIDTH } else { 0.0 };
-        // One row at normal widths, with room for its deliberate wrap on a
-        // compact window. This is only the treemap's layout estimate.
+        // The treemap fills its cell, whose size the first frame has to
+        // guess: one header row at normal widths, with room for its
+        // deliberate wrap on a compact window. From the second frame on the
+        // measured cell replaces the guess, so the map ends exactly where
+        // the legend begins whatever the header's real height.
         let mode_line = (self.changes_mode && matches!(self.history, HistoryState::Ready(_)))
             || self.dupes_mode;
         let header_height = if host_w < 900.0 { 78.0 } else { 52.0 } + if mode_line { 20.0 } else { 0.0 };
         let footer_height = 34.0;
-        let treemap_width = (host_w - side_width - 32.0).max(260.0);
-        let treemap_height = (host_h - header_height - footer_height).max(220.0);
+        let (treemap_width, treemap_height) = match self.treemap_slot {
+            Some((slot_w, slot_h)) => (
+                (slot_w - 2.0 * TREEMAP_CELL_PADDING).max(260.0),
+                (slot_h - 2.0 * TREEMAP_CELL_PADDING).max(220.0),
+            ),
+            None => (
+                (host_w - side_width - 32.0).max(260.0),
+                (host_h - header_height - footer_height).max(220.0),
+            ),
+        };
+        // Lay the tiles out for the size about to be drawn, not on the
+        // prepaint that follows: a frame drawn with the previous layout
+        // shows tiles running under the legend.
+        if self.treemap_slot.is_some() {
+            let next = (treemap_width.round(), treemap_height.round());
+            if self.treemap_size != Some(next) {
+                self.treemap_size = Some(next);
+                self.rebuild_layout_if_ready();
+            }
+        }
         let header = self.header(cx);
         let treemap = self.treemap(treemap_width, treemap_height, cx);
         let topn = if topn_visible {
@@ -4132,6 +4197,7 @@ impl Render for DiskUsageView {
         };
         let legend = self.legend(cx);
         let view = cx.entity().clone();
+        let slot_view = view.clone();
         let content = v_flex()
             .track_focus(&self.focus_handle)
             .key_context(DISK_USAGE_CONTEXT)
@@ -4168,7 +4234,24 @@ impl Render for DiskUsageView {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(div().flex_1().min_w_0().p_2().child(treemap))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .p(px(TREEMAP_CELL_PADDING))
+                            .on_prepaint(move |bounds, _, cx| {
+                                slot_view.update(cx, |this, cx| {
+                                    this.update_treemap_slot(
+                                        f32::from(bounds.size.width),
+                                        f32::from(bounds.size.height),
+                                        cx,
+                                    );
+                                });
+                            })
+                            .child(treemap),
+                    )
                     .when_some(topn, |this, panel| this.child(panel)),
             )
             .child(legend)
@@ -4183,6 +4266,37 @@ impl Render for DiskUsageView {
         }
         crate::private_mode::protect(content, cx)
     }
+}
+
+/// Smallest side of a selected tile whose own border still reads as a
+/// selection, and the side a thinner one's ring is widened to.
+const SELECTION_RING_MIN: f32 = 10.0;
+
+/// Where a selected tile needs an outline above the tiles, as
+/// `(x, y, width, height)` inside a treemap of `bounds`: a folder that draws
+/// its children, at its own rectangle; a tile thinner than
+/// [`SELECTION_RING_MIN`], at a ring widened to that size around it and kept
+/// inside the map. `None` for a tile whose own border is enough.
+fn selection_outline(
+    rect: &TreemapRect,
+    bounds: (f32, f32),
+) -> Option<(f32, f32, f32, f32)> {
+    if rect.lays_out_children {
+        return Some((rect.x, rect.y, rect.width, rect.height));
+    }
+    if rect.width >= SELECTION_RING_MIN && rect.height >= SELECTION_RING_MIN {
+        return None;
+    }
+    // Widen one axis around the tile's centre, then slide the ring back
+    // inside the map when the tile sits on an edge.
+    let widen = |start: f32, len: f32, limit: f32| {
+        let size = len.max(SELECTION_RING_MIN).min(limit);
+        let origin = (start + len / 2.0 - size / 2.0).clamp(0.0, (limit - size).max(0.0));
+        (origin, size)
+    };
+    let (x, width) = widen(rect.x, rect.width, bounds.0);
+    let (y, height) = widen(rect.y, rect.height, bounds.1);
+    Some((x, y, width, height))
 }
 
 enum ScanBatch {
@@ -4856,8 +4970,10 @@ mod path_arena_tests {
     use ferail_core::NodeId;
     use ferail_disk_usage::{
         DiskUsageFact, DiskUsageNode, DiskUsageTree, FileCategory, NodeKind, SizeMode,
+        TreemapRect,
     };
 
+    use super::selection_outline;
     use super::{
         DiskUsagePathArena, layout_rebuild_interval, node_matches_projection,
         node_matches_text_filter, topn_rebuild_interval,
@@ -4925,6 +5041,44 @@ mod path_arena_tests {
             Some(PathBuf::from("/scan-root/nested/report.txt"))
         );
         assert_eq!(arena.parents.len(), 3);
+    }
+
+    #[test]
+    fn a_selection_its_own_border_cannot_show_gets_an_outline() {
+        let tile = |x: f32, y: f32, width: f32, height: f32, lays_out_children: bool| TreemapRect {
+            node_id: NodeId::from_raw(7).unwrap(),
+            x,
+            y,
+            width,
+            height,
+            depth: 1,
+            size_bytes: 1,
+            scan_state: ferail_disk_usage::ScanState::Complete,
+            has_children: lays_out_children,
+            lays_out_children,
+            label_strip_height: 0.0,
+            kind: NodeKind::File,
+            file_category: FileCategory::Other,
+            mtime: None,
+        };
+        let map = (800.0, 600.0);
+        // An ordinary tile shows the selection with its own border.
+        assert_eq!(selection_outline(&tile(100.0, 100.0, 60.0, 40.0, false), map), None);
+        // A folder drawing its children is outlined at its own rectangle.
+        assert_eq!(
+            selection_outline(&tile(100.0, 100.0, 60.0, 40.0, true), map),
+            Some((100.0, 100.0, 60.0, 40.0))
+        );
+        // A sliver gets a ring widened around its centre on the thin axis.
+        assert_eq!(
+            selection_outline(&tile(400.0, 100.0, 2.0, 200.0, false), map),
+            Some((396.0, 100.0, 10.0, 200.0))
+        );
+        // On the map's edge the ring slides back inside.
+        assert_eq!(
+            selection_outline(&tile(798.0, 0.0, 2.0, 4.0, false), map),
+            Some((790.0, 0.0, 10.0, 10.0))
+        );
     }
 
     #[test]

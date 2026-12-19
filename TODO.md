@@ -361,9 +361,6 @@ Net-new, but each sits on plumbing that already exists.
   `dupes.rs` returns no identity off unix, so each hard link counts as its own
   copy and "reclaimable" overstates there, in Find Duplicates and in the Disk
   Usage overlay. Read the volume serial and file index on a worker.
-- **Disk Usage: a selected duplicate can miss its selection border.** In the
-  duplicates overlay one of three selected copies drew no border while the
-  footer counted three.
 - Add slow-path tests or fixtures for slow folders, network volumes, cloud
   placeholders, permission failures and stale worker results.
 - Streaming-enumeration tests: delayed and full-channel cancellation, stale

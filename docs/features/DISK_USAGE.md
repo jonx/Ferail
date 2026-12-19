@@ -113,7 +113,12 @@ see [WINDOWS_FAST_NTFS.md](WINDOWS_FAST_NTFS.md) and "Still open" below.
   text painted underneath them.
 
 Selection (shipped): plain click replaces, `Cmd+Click` toggles; the
-footer shows the single item's name+size or "N selected · total".
+footer shows the single item's name+size or "N selected · total". A
+selected tile carries a 2px border. Two selections that border cannot show
+are outlined again above every tile (`selection_outline`): a folder that
+draws its children, whose own border the children cover, and a tile
+thinner than 10px, which gets a ring widened to that size. The outlines
+have no hitbox.
 Clicking a Top-N row selects the matching file in the treemap, and
 vice versa. Keyboard (shipped, `DiskUsage` context, claimed by clicking
 the treemap): `Enter` zooms into the selected folder, `Backspace` zooms
@@ -164,7 +169,11 @@ the `disk_usage.*` ids in keymap.rs are still placeholders.)
    `mark_complete` path forces one final rebuild so the last batch's
    facts reach the screen.
 4. Layout is re-laid (and the Top-N heap re-sorted) on bounds change,
-   zoom-in/out, or tree epoch advance. A results-only filter builds a
+   zoom-in/out, or tree epoch advance. The bounds are those of the
+   treemap's cell, measured on prepaint (`treemap_slot`): the header wraps
+   and gains a line with the window width and the active mode, so the map
+   takes the space the layout really leaves it and ends where the legend
+   begins. Only the first frame works from an estimate. A results-only filter builds a
    cancellable projection off-thread and swaps only the latest generation into
    the view. Hover/selection do not recompute layout, only repaint with
    different overlays.
