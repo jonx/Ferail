@@ -181,6 +181,9 @@ pub struct Args {
     /// With `--disk-usage`, turn the duplicates overlay on and select the
     /// largest group once it is found.
     pub du_dupes: bool,
+    /// Folder names to zoom through once the scan is done, `/`-separated,
+    /// `..` for one level up.
+    pub du_zoom: Option<String>,
     /// With `--disk-usage`, open this metadata DB file for the scan history
     /// instead of running without one.
     pub du_db: Option<PathBuf>,
@@ -452,6 +455,7 @@ pub fn parse_args() -> Args {
             "--disk-usage" => args.disk_usage = iter.next().map(PathBuf::from),
             "--du-results-only" => args.du_results_only = true,
             "--du-dupes" => args.du_dupes = true,
+            "--du-zoom" => args.du_zoom = iter.next(),
             "--du-db" => args.du_db = iter.next().map(PathBuf::from),
             "--archive" => args.archive = iter.next().map(PathBuf::from),
             "--archive-preview-row" => {
@@ -603,6 +607,7 @@ OPTIONS
   --du-coloring <mode>     'category' (default) or 'changes' (diff against
                            the previous scan of the same root; needs --du-db).
   --du-dupes               Show the duplicates overlay, largest group selected.
+  --du-zoom <a/b/..>       Zoom through these folders once the scan is done.
   --du-db <file>           Metadata DB for the Disk Usage scan history.
   --settings <page>        Open Settings instead of Shell.
                            appearance / files / layout / about.
@@ -684,6 +689,7 @@ pub fn run(args: Args) -> Result<()> {
     let du_results_only = args.du_results_only;
     let du_coloring = args.disk_usage_coloring.clone();
     let du_dupes = args.du_dupes;
+    let du_zoom = args.du_zoom.clone();
     // `--du-db <file>`: give the Disk Usage capture a real metadata store so
     // the scan history (Changes since…) persists between runs.
     let du_db = args.du_db.clone();
@@ -812,6 +818,7 @@ pub fn run(args: Args) -> Result<()> {
                             view.configure_for_screenshot(
                                 du_coloring.as_str() == "changes",
                                 du_dupes,
+                                du_zoom.clone(),
                                 cx,
                             );
                         });

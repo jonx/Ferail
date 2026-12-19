@@ -126,7 +126,9 @@ look more interesting.
   settles, since opening it first only to have the startup load replace it is
   a race, not a capture.
 - **Alternate windows**: `--settings <page>`, `--disk-usage <path>`
-  (`--du-depth`, `--du-coloring`), `--viewer <path>` (`--viewer-adjust`),
+  (`--du-depth`, `--du-coloring`, `--du-dupes`, `--du-zoom <a/b/..>` to zoom
+  through folders by name once the scan is done, `..` going one level up),
+  `--viewer <path>` (`--viewer-adjust`),
   `--drag-ghost N`.
 
 ## Complex examples

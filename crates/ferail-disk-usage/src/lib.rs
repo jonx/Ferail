@@ -17,7 +17,8 @@ pub mod layout;
 pub mod model;
 
 pub use aggregate::{
-    build_filtered_layout_node_with_mode, build_layout_node, build_layout_node_with_mode,
+    build_filtered_layout_node_with_mode, build_layout_node, build_layout_node_with_detail,
+    build_layout_node_with_mode, subtree_bytes, LayoutDetail,
 };
 pub use facts::DiskUsageFact;
 pub use file_category::{classify_extension, classify_path, FileCategory};
@@ -28,7 +29,9 @@ pub use history::{
 pub use html_export::{
     category_color_rgba, category_label, treemap_html_document, treemap_html_fragment,
 };
-pub use layout::{compute_treemap, hit_test, TreemapRect};
+pub use layout::{
+    compute_treemap, compute_treemap_with_floor, hit_test, TreemapRect, SCREEN_MIN_TILE_SIDE,
+};
 pub use model::{
     DiskUsageLayoutNode, DiskUsageNode, DiskUsageStats, DiskUsageTree, NodeKind, ScanState,
     SizeMode,

@@ -52,12 +52,34 @@ pub const LABEL_STRIP_HEIGHT: f32 = 15.0;
 pub const LABEL_STRIP_MIN_HEIGHT: f32 = 44.0;
 pub const LABEL_STRIP_MIN_WIDTH: f32 = 60.0;
 
+/// Smallest side, in pixels, of a tile worth drawing on a screen. A tile
+/// carries a 1px border on each side, so below this nothing of its fill is
+/// left to see: thousands of such tiles cost a frame each and read as noise.
+/// Where they would have been, the parent's own fill shows.
+pub const SCREEN_MIN_TILE_SIDE: f32 = 3.0;
+
 /// `max_depth` controls recursion: 0 = root only, 1 = root + children, etc.
+/// Every tile at least one pixel on each side is returned: the exact map,
+/// for exports and tests.
 pub fn compute_treemap(
     root: &DiskUsageLayoutNode,
     bounds: (f32, f32, f32, f32),
     max_depth: u32,
 ) -> Vec<TreemapRect> {
+    compute_treemap_with_floor(root, bounds, max_depth, 1.0)
+}
+
+/// [`compute_treemap`] with a detail floor: a tile thinner than `min_side`
+/// pixels is left out, and a folder lays its children out only when the
+/// room inside it could hold one such tile. The interactive view passes
+/// [`SCREEN_MIN_TILE_SIDE`].
+pub fn compute_treemap_with_floor(
+    root: &DiskUsageLayoutNode,
+    bounds: (f32, f32, f32, f32),
+    max_depth: u32,
+    min_side: f32,
+) -> Vec<TreemapRect> {
+    let min_side = min_side.max(1.0);
     let (x, y, w, h) = bounds;
     if w <= 0.0 || h <= 0.0 || root.size_bytes == 0 {
         return Vec::new();
@@ -91,6 +113,7 @@ pub fn compute_treemap(
             (x, y, w, h),
             1,
             max_depth,
+            min_side,
             &mut out,
         );
     }
@@ -109,10 +132,11 @@ fn layout_children(
     bounds: (f32, f32, f32, f32),
     depth: u32,
     max_depth: u32,
+    min_side: f32,
     out: &mut Vec<TreemapRect>,
 ) {
     let (_x, _y, w, h) = bounds;
-    if w < 1.0 || h < 1.0 || children.is_empty() {
+    if w < min_side || h < min_side || children.is_empty() {
         return;
     }
     let total_area = w * h;
@@ -121,16 +145,22 @@ fn layout_children(
     } else {
         0.0
     };
+    // A tile of `min_side` on each side covers `min_side²` pixels: a child
+    // with less area than that cannot reach the floor in both directions,
+    // so it never enters the packing at all. In a folder of a hundred
+    // thousand small files that is nearly every child.
+    let min_area = if min_side > 1.0 { min_side * min_side } else { 0.0 };
     let items: Vec<(usize, f32)> = children
         .iter()
         .enumerate()
         .filter(|(_, c)| c.size_bytes > 0)
         .map(|(i, c)| (i, c.size_bytes as f32 * scale))
+        .filter(|(_, area)| *area >= min_area)
         .collect();
     if items.is_empty() {
         return;
     }
-    squarify(&items, children, bounds, depth, max_depth, out);
+    squarify(&items, children, bounds, depth, max_depth, min_side, out);
 }
 
 fn squarify(
@@ -139,6 +169,7 @@ fn squarify(
     bounds: (f32, f32, f32, f32),
     depth: u32,
     max_depth: u32,
+    min_side: f32,
     out: &mut Vec<TreemapRect>,
 ) {
     // Work over slices and advance the bounds iteratively. The previous
@@ -149,7 +180,7 @@ fn squarify(
     // call stack.
     let mut remaining = items;
     let mut bounds = bounds;
-    while !remaining.is_empty() && bounds.2 >= 1.0 && bounds.3 >= 1.0 {
+    while !remaining.is_empty() && bounds.2 >= min_side && bounds.3 >= min_side {
         let (x, y, w, h) = bounds;
         let vertical = w >= h;
         let edge_length = if vertical { h } else { w };
@@ -170,7 +201,7 @@ fn squarify(
             } else {
                 (x + offset, y, item_length, row_thickness)
             };
-            add_node_rect(&children[idx], item_bounds, depth, max_depth, out);
+            add_node_rect(&children[idx], item_bounds, depth, max_depth, min_side, out);
             offset += item_length;
         }
 
@@ -230,10 +261,11 @@ fn add_node_rect(
     bounds: (f32, f32, f32, f32),
     depth: u32,
     max_depth: u32,
+    min_side: f32,
     out: &mut Vec<TreemapRect>,
 ) {
     let (x, y, w, h) = bounds;
-    if w < 1.0 || h < 1.0 {
+    if w < min_side || h < min_side {
         return;
     }
     let can_recurse = depth < max_depth && !node.children.is_empty();
@@ -245,7 +277,9 @@ fn add_node_rect(
     let pad = 1.0;
     let inner_w = (w - 2.0 * pad).max(0.0);
     let inner_h = (h - 2.0 * pad - strip).max(0.0);
-    let lays_out_children = can_recurse && inner_w > 2.0 && inner_h > 2.0;
+    // The room inside must hold at least one tile of the floor's size.
+    let inner_min = min_side.max(2.0);
+    let lays_out_children = can_recurse && inner_w > inner_min && inner_h > inner_min;
     out.push(TreemapRect {
         node_id: node.node_id,
         x,
@@ -276,6 +310,7 @@ fn add_node_rect(
             (x + pad, y + pad + strip, inner_w, inner_h),
             depth + 1,
             max_depth,
+            min_side,
             out,
         );
     }
@@ -464,5 +499,35 @@ mod tests {
         assert!(r.contains(35.0, 35.0));
         assert!(!r.contains(60.0, 50.0));
         assert!(!r.contains(5.0, 25.0));
+    }
+
+    #[test]
+    fn the_detail_floor_drops_only_tiles_thinner_than_it() {
+        // One large file and a tail of files a few pixels of area each.
+        let mut children = vec![file(2, 1_000_000)];
+        for i in 0..200 {
+            children.push(file(3 + i, 40));
+        }
+        let total = children.iter().map(|c| c.size_bytes).sum();
+        let root = DiskUsageLayoutNode::new(
+            nid(1),
+            total,
+            ScanState::Complete,
+            NodeKind::Container,
+            FileCategory::Other,
+            children,
+        );
+        let bounds = (0.0, 0.0, 400.0, 300.0);
+        let exact = compute_treemap(&root, bounds, 2);
+        let screen = compute_treemap_with_floor(&root, bounds, 2, SCREEN_MIN_TILE_SIDE);
+        assert!(screen.len() < exact.len());
+        // Everything kept is at least the floor on each side, and is a tile
+        // the exact map also has at the same node.
+        for rect in screen.iter().skip(1) {
+            assert!(rect.width >= SCREEN_MIN_TILE_SIDE && rect.height >= SCREEN_MIN_TILE_SIDE);
+            assert!(exact.iter().any(|r| r.node_id == rect.node_id));
+        }
+        // The large file keeps its tile.
+        assert!(screen.iter().any(|r| r.node_id == nid(2)));
     }
 }

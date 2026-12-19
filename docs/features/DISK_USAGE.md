@@ -54,14 +54,25 @@ see [WINDOWS_FAST_NTFS.md](WINDOWS_FAST_NTFS.md) and "Still open" below.
 - **Refresh**: `[Refresh]` button in the header strip
   (`disk_usage.refresh`). Cancels any in-flight scan and re-walks the
   same root, preserving the descend-packages setting.
-- **Zoom in**: `Enter` on the selected rect, or "Zoom into" in the
-  context menu, drills into a container.
-- **Zoom out**: `Backspace` (`disk_usage.zoom_out`) pops one level off
-  the zoom path. Active only when the DU view has focus and the path is
-  non-empty.
+- **Zoom in**: takes a folder as the base of the map. A double click on
+  the folder, `Enter` or the toolbar button on the selected one, or Zoom In
+  in the context menu. Every folder zooms, the ones at the deepest drawn
+  level and the ones too small to show their content included. The map's
+  full depth is spent below the new base, which is how detail beyond the
+  fourth level is reached.
+- **Zoom out**: `Backspace` (`disk_usage.zoom_out`) or the Up button makes
+  the parent of the base the base, and selects the folder just left.
+- **Base path**: the header names the scan root, then every folder down to
+  the base, with the base's size. Each folder above the base is a button
+  that makes it the base again.
+- **Zooming never rescans.** The map is laid out again from the tree in
+  memory (`zoom_path`, the chain of folders from the root to the base). A
+  scan still running keeps filling every folder, in view or not, so going
+  in and coming back out loses nothing. Only Refresh, or a scan of another
+  root, reads the disk again.
 - **Top-N panel**: toggleable via `disk_usage.toggle_topn`. Shows the
-  50 largest individual files anywhere in the scanned tree, sorted by
-  size descending. Selection-synced with the treemap; when a listed file lies
+  50 largest individual files under the base, the whole scanned tree when
+  not zoomed, sorted by size descending. Selection-synced with the treemap; when a listed file lies
   below the treemap's current drawing depth, its nearest visible ancestor is
   highlighted so the click never produces an invisible selection.
 - **Filter in place**: the normal toolbar filter keeps Disk Usage open and
@@ -177,6 +188,32 @@ the `disk_usage.*` ids in keymap.rs are still placeholders.)
    cancellable projection off-thread and swaps only the latest generation into
    the view. Hover/selection do not recompute layout, only repaint with
    different overlays.
+
+### What a map can show
+
+A map has only so many pixels, and a tree of millions of nodes has far more
+detail than that. Three rules keep the work in step with what is visible:
+
+- **Detail floor.** A tile thinner than 3px (`SCREEN_MIN_TILE_SIDE`) is not
+  drawn: with a 1px border on each side nothing of it shows. Its room stays
+  the parent's fill. `LayoutDetail::for_screen` applies the same floor when
+  the layout tree is collected, so the nodes that could not be drawn are
+  never gathered or sorted; sizes stay exact at every level. The pruned
+  tree lays out to the same tiles as the whole one. HTML export uses the
+  exact map (`compute_treemap`).
+- **No repaint without a change.** While a scan streams, each layout
+  refresh is compared with the one on screen (`map_signature`: which tile,
+  where to the pixel, and the size text of the tiles large enough to print
+  one). When nothing moved by a pixel, the frame on screen is kept. The
+  largest-files list is compared the same way.
+- **Counters paced by frame cost.** The repaints that only move the scan's
+  counters are spaced at ten times what the last frame cost
+  (`progress_repaint_interval`), between 200 ms and 2 s, so drawing takes at
+  most a tenth of the UI thread however many tiles the map holds.
+
+On a 2.9 million file tree at 1400x900 this takes the map from 7.196 tiles
+to 2.478, and a layout refresh from 116.021 collected nodes to the few
+thousand that reach the screen.
 
 ### Worker contract
 

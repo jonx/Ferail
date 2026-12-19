@@ -28,10 +28,81 @@ pub fn build_layout_node_with_mode(
     max_depth: u32,
     mode: SizeMode,
 ) -> DiskUsageLayoutNode {
+    build_layout_node_with_detail(tree, root, max_depth, mode, LayoutDetail::EXACT)
+}
+
+/// How much of a subtree is worth collecting for a map of a given size.
+/// A screen shows only so much: a folder of a hundred thousand files a few
+/// kilobytes each has no tile to give most of them, and collecting and
+/// sorting them all on every refresh is work nobody can see.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LayoutDetail {
+    /// A child whose whole subtree is smaller than this is left out: its
+    /// tile could not reach the detail floor. Its bytes still count in its
+    /// parent, so the room it would have taken stays the parent's.
+    pub min_tile_bytes: u64,
+    /// A child smaller than this is kept as one tile: no child of its own
+    /// could be drawn inside it.
+    pub min_expand_bytes: u64,
+}
+
+impl LayoutDetail {
+    /// Every node down to the depth limit: exports and tests.
+    pub const EXACT: Self = Self {
+        min_tile_bytes: 0,
+        min_expand_bytes: 0,
+    };
+
+    /// The detail a `width` x `height` pixel map of `total_bytes` can show
+    /// with tiles no thinner than `min_side` pixels. Areas only shrink on
+    /// the way down (borders, label strips), so a subtree ruled out here is
+    /// ruled out by the layout too.
+    pub fn for_screen(total_bytes: u64, width: f32, height: f32, min_side: f32) -> Self {
+        let area = f64::from(width.max(0.0)) * f64::from(height.max(0.0));
+        if total_bytes == 0 || area <= 0.0 || min_side <= 1.0 {
+            return Self::EXACT;
+        }
+        let bytes_per_px = total_bytes as f64 / area;
+        let tile = f64::from(min_side) * f64::from(min_side);
+        // A folder shows a child only past a 1px border on each side.
+        let expand = f64::from(min_side + 2.0) * f64::from(min_side + 2.0);
+        Self {
+            min_tile_bytes: (tile * bytes_per_px) as u64,
+            min_expand_bytes: (expand * bytes_per_px) as u64,
+        }
+    }
+}
+
+/// [`build_layout_node_with_mode`] limited to what `detail` says a map can
+/// show. Sizes stay exact at every level: only the nodes that could not be
+/// drawn are missing.
+pub fn build_layout_node_with_detail(
+    tree: &DiskUsageTree,
+    root: NodeId,
+    max_depth: u32,
+    mode: SizeMode,
+    detail: LayoutDetail,
+) -> DiskUsageLayoutNode {
     let mut visited = HashSet::new();
-    let mut node = build_inner(tree, root, max_depth, mode, &mut visited);
+    let mut node = build_inner(tree, root, max_depth, mode, detail, &mut visited);
     node.sort_children_by_size();
     node
+}
+
+/// A node's size with everything below it, from the totals the tree keeps
+/// as facts arrive: no walk.
+pub fn subtree_bytes(tree: &DiskUsageTree, id: NodeId, mode: SizeMode) -> u64 {
+    tree.nodes.get(&id).map_or(0, |node| match mode {
+        SizeMode::Apparent => node.size_bytes.saturating_add(node.descendant_size_bytes),
+        SizeMode::Allocated => {
+            let own = if node.allocated_bytes > 0 {
+                node.allocated_bytes
+            } else {
+                node.size_bytes
+            };
+            own.saturating_add(node.descendant_effective_allocated_bytes)
+        }
+    })
 }
 
 /// Build a treemap projection containing only nodes accepted by `matches` and
@@ -104,7 +175,7 @@ where
     // unfiltered tree.
     let direct_match = !structural_root && matches(source);
     if direct_match && source.kind == NodeKind::Container {
-        let mut subtree = build_inner(tree, id, remaining_depth, mode, &mut HashSet::new());
+        let mut subtree = build_inner(tree, id, remaining_depth, mode, LayoutDetail::EXACT, &mut HashSet::new());
         subtree.sort_children_by_size();
         return Some(subtree);
     }
@@ -184,6 +255,7 @@ fn build_inner(
     id: NodeId,
     remaining_depth: u32,
     mode: SizeMode,
+    detail: LayoutDetail,
     visited: &mut HashSet<NodeId>,
 ) -> DiskUsageLayoutNode {
     let (intrinsic, mut scan_state, kind, file_category, mtime) = match tree.nodes.get(&id) {
@@ -253,7 +325,18 @@ fn build_inner(
     if let Some(member_ids) = tree.containers.get(&id) {
         children.reserve(member_ids.len());
         for &child_id in member_ids {
-            let child = build_inner(tree, child_id, remaining_depth - 1, mode, visited);
+            let mut child_depth = remaining_depth - 1;
+            if detail.min_expand_bytes > 0 {
+                let child_bytes = subtree_bytes(tree, child_id, mode);
+                if child_bytes < detail.min_tile_bytes {
+                    children_sum = children_sum.saturating_add(child_bytes);
+                    continue;
+                }
+                if child_bytes < detail.min_expand_bytes {
+                    child_depth = 0;
+                }
+            }
+            let child = build_inner(tree, child_id, child_depth, mode, detail, visited);
             children_sum = children_sum.saturating_add(child.size_bytes);
             children.push(child);
         }
@@ -426,5 +509,90 @@ mod tests {
             || true,
         )
         .is_none());
+    }
+
+    /// A wide, skewed tree: a few large folders, each with a long tail of
+    /// files far too small for a tile.
+    fn skewed_tree() -> DiskUsageTree {
+        let mut tree = DiskUsageTree::new(nid(1));
+        let mut next = 2u64;
+        for folder in 0..6u64 {
+            let folder_id = nid(next);
+            next += 1;
+            seed(&mut tree, folder_id, NodeKind::Container, 0);
+            link(&mut tree, nid(1), folder_id);
+            for sub in 0..5u64 {
+                let sub_id = nid(next);
+                next += 1;
+                seed(&mut tree, sub_id, NodeKind::Container, 0);
+                link(&mut tree, folder_id, sub_id);
+                for file in 0..120u64 {
+                    let file_id = nid(next);
+                    next += 1;
+                    // Sizes fall off steeply, and differ between folders.
+                    let size = 1 + (4_000_000 >> (file / 4).min(20)) / (1 + folder + sub);
+                    seed(&mut tree, file_id, NodeKind::File, size);
+                    link(&mut tree, sub_id, file_id);
+                }
+            }
+        }
+        tree
+    }
+
+    #[test]
+    fn a_pruned_layout_draws_the_same_tiles_as_the_whole_one() {
+        use crate::layout::{compute_treemap_with_floor, SCREEN_MIN_TILE_SIDE};
+        let tree = skewed_tree();
+        let (w, h) = (900.0, 600.0);
+        let whole = build_layout_node_with_mode(&tree, nid(1), 4, SizeMode::Apparent);
+        let detail = LayoutDetail::for_screen(whole.size_bytes, w, h, SCREEN_MIN_TILE_SIDE);
+        let pruned = build_layout_node_with_detail(&tree, nid(1), 4, SizeMode::Apparent, detail);
+
+        fn count(node: &DiskUsageLayoutNode) -> usize {
+            1 + node.children.iter().map(count).sum::<usize>()
+        }
+        // Sizes are exact even though most nodes are gone.
+        assert_eq!(pruned.size_bytes, whole.size_bytes);
+        assert_eq!(subtree_bytes(&tree, nid(1), SizeMode::Apparent), whole.size_bytes);
+        assert!(
+            count(&pruned) * 2 < count(&whole),
+            "pruning kept {} of {} nodes",
+            count(&pruned),
+            count(&whole)
+        );
+
+        let tiles = |layout: &DiskUsageLayoutNode| -> Vec<(u64, i32, i32, i32, i32)> {
+            compute_treemap_with_floor(layout, (0.0, 0.0, w, h), 4, SCREEN_MIN_TILE_SIDE)
+                .iter()
+                .map(|r| {
+                    (
+                        r.node_id.as_raw(),
+                        (r.x * 100.0) as i32,
+                        (r.y * 100.0) as i32,
+                        (r.width * 100.0) as i32,
+                        (r.height * 100.0) as i32,
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(tiles(&pruned), tiles(&whole));
+    }
+
+    #[test]
+    fn exact_detail_keeps_every_node() {
+        let tree = skewed_tree();
+        let whole = build_layout_node_with_mode(&tree, nid(1), 4, SizeMode::Apparent);
+        let same = build_layout_node_with_detail(
+            &tree,
+            nid(1),
+            4,
+            SizeMode::Apparent,
+            LayoutDetail::for_screen(whole.size_bytes, 900.0, 600.0, 1.0),
+        );
+        assert_eq!(same.children.len(), whole.children.len());
+        assert_eq!(
+            same.children[0].children.len(),
+            whole.children[0].children.len()
+        );
     }
 }

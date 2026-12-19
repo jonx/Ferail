@@ -353,6 +353,7 @@ table's icon set. The one addition is the tree disclosure caret on folder rows.
 | Filter checksum report to problems | `icons/eye-off.svg` / `icons/eye.svg` | Hide successful rows / restore every row. |
 | Select problematic checksum target | `icons/folder-open.svg` | Opens the containing folder in Ferail and selects the existing target. |
 | Dock in tab | `icons/minimize.svg` ↑ | Lucide `minimize` (inverse of pop-out's `maximize`) |
+| Zoom into the selected folder | `icons/focus.svg` | **In-house** Lucide `focus` (house style, stroke 1.75): corner brackets around a centre dot, "frame this". The spare pool has no zoom or focus glyph, and the arrows belong to Zoom out and Compare Folders. |
 | Zoom out (up a level) | `icons/arrow-up.svg` ↑ | Lucide |
 | Show/hide largest-files panel | `icons/panel-right-open.svg` / `panel-right-close.svg` ↑ | Lucide |
 | Scan packages toggle | `icons/nav/package.svg` | Lucide `package` |

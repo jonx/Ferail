@@ -18,7 +18,7 @@
 use crate::multi_table::context_menu::FittedContextMenuExt as _;
 use crate::overlay::OverlayWindowExt as _;
 use crate::text::{TextScale as _, TruncateMiddle as _};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -65,7 +65,8 @@ use ferail_disk_usage::classify_extension;
 use ferail_disk_usage::{
     ChangeKind, ChangeSet, DiskUsageFact, DiskUsageLayoutNode, DiskUsageStats, DiskUsageTree,
     FileCategory, SizeMode, TreemapRect, build_filtered_layout_node_with_mode,
-    build_layout_node_with_mode, compute_treemap,
+    LayoutDetail, SCREEN_MIN_TILE_SIDE, build_layout_node_with_detail, compute_treemap_with_floor,
+    subtree_bytes,
 };
 use ferail_fs_native::NativeFs;
 use gpui::prelude::FluentBuilder as _;
@@ -132,6 +133,14 @@ fn du_profile() -> bool {
     *ON.get_or_init(|| std::env::var_os("FERAIL_DU_PROFILE").is_some_and(|v| v != "0"))
 }
 const DU_HUGE_TREE_NODES: usize = 500_000;
+
+/// How often a running scan may repaint only to move its counters, given
+/// what one frame costs: drawing gets a tenth of the UI thread at most.
+/// A map of a few hundred tiles keeps the base cadence; one of thousands
+/// slows its counters down instead of starving the scan and the input.
+fn progress_repaint_interval(frame_cost: Duration) -> Duration {
+    (frame_cost * 10).clamp(DU_PROGRESS_REPAINT, Duration::from_secs(2))
+}
 
 fn layout_rebuild_interval(nodes: usize) -> Duration {
     if nodes >= DU_HUGE_TREE_NODES {
@@ -409,6 +418,12 @@ pub struct DiskUsageView {
     /// Cached layout for the current scan + treemap size; invalidated
     /// when new facts come in or the user clicks a rect to zoom.
     layout_cache: Option<DiskUsageLayoutNode>,
+    /// Pixel area `layout_cache` was collected for. The cache holds only
+    /// what a map of that area can show, so a larger map collects again.
+    layout_cache_area: f32,
+    /// What the last frame cost, from building the tiles to painting them.
+    /// Sets how often a running scan may repaint for its counters.
+    frame_cost: Rc<Cell<Duration>>,
     rects_cache: Vec<TreemapRect>,
     treemap_size: Option<(f32, f32)>,
     scan_generation: u64,
@@ -535,6 +550,9 @@ pub struct DiskUsageView {
     /// Screenshot harness: switch a mode on as soon as its data is ready.
     screenshot_changes: bool,
     screenshot_dupes: bool,
+    /// Screenshot harness: folder names to zoom through once the scan is
+    /// done, `/`-separated, `..` for one level up.
+    screenshot_zoom: Option<String>,
 }
 
 /// Where the comparison with the previous scan stands.
@@ -825,6 +843,8 @@ impl DiskUsageView {
             fast_scan_elapsed: None,
             msg_queue: msg_queue.clone(),
             layout_cache: None,
+            layout_cache_area: 0.0,
+            frame_cost: Rc::new(Cell::new(Duration::ZERO)),
             rects_cache: Vec::new(),
             treemap_size: None,
             scan_generation: 0,
@@ -874,6 +894,7 @@ impl DiskUsageView {
             active_group: None,
             screenshot_changes: false,
             screenshot_dupes: false,
+            screenshot_zoom: None,
         };
         view.start_scan(fs, cx);
         #[cfg(target_os = "windows")]
@@ -948,7 +969,11 @@ impl DiskUsageView {
     /// A category or text filter narrows the Top-N list, so it cannot come
     /// from the unfiltered live set.
     fn top_files_filtered(&self) -> bool {
-        self.category_filter.is_some() || !self.text_filter_expr.is_empty()
+        self.category_filter.is_some()
+            || !self.text_filter_expr.is_empty()
+            // Zoomed in, the list is the largest files under the base, not
+            // of the whole scan.
+            || !self.zoom_path.is_empty()
     }
 
     /// Feed size facts of files into the live Top-N set.
@@ -1039,21 +1064,21 @@ impl DiskUsageView {
         // item Vec on the UI thread every 500 ms.
         let mut top: BinaryHeap<Reverse<TopFileCandidate>> =
             BinaryHeap::with_capacity(TOPN_CAP + 1);
-        for (id, node) in &self.tree.nodes {
+        let mut offer = |id: NodeId, node: &ferail_disk_usage::DiskUsageNode| {
             if node.kind != ferail_disk_usage::NodeKind::File
                 || self
                     .category_filter
                     .is_some_and(|cat| cat != node.file_category)
                 || !self.passes_text_filter(node)
             {
-                continue;
+                return;
             }
             let size_bytes = size_for_mode(node.size_bytes, node.allocated_bytes, self.size_mode);
             if size_bytes == 0 {
-                continue;
+                return;
             }
             let candidate = TopFileCandidate {
-                node_id: *id,
+                node_id: id,
                 category: node.file_category,
                 size_bytes,
             };
@@ -1062,6 +1087,27 @@ impl DiskUsageView {
             } else if top.peek().is_some_and(|smallest| candidate > smallest.0) {
                 top.pop();
                 top.push(Reverse(candidate));
+            }
+        };
+        if self.zoom_path.is_empty() {
+            for (id, node) in &self.tree.nodes {
+                offer(*id, node);
+            }
+        } else {
+            // Only what lies under the base. Depth-first over the
+            // containers, each visited once even if linked twice.
+            let mut pending = vec![self.focus_id()];
+            let mut seen: HashSet<NodeId> = HashSet::new();
+            while let Some(id) = pending.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                if let Some(node) = self.tree.nodes.get(&id) {
+                    offer(id, node);
+                }
+                if let Some(members) = self.tree.containers.get(&id) {
+                    pending.extend(members.iter().copied());
+                }
             }
         }
         let mut all: Vec<_> = top.into_iter().map(|entry| entry.0).collect();
@@ -1228,12 +1274,20 @@ impl DiskUsageView {
                                 // visibly pulse throughout a long scan.
                                 v.layout_cache = None;
                                 v.schedule_filter_projection(cx);
+                                visible_change = true;
                             } else {
+                                // There is only so much detail a map can
+                                // show. Once the tiles stop moving by a
+                                // pixel, new facts change nothing on it:
+                                // keep the frame already on screen.
+                                let before = v.map_signature();
                                 v.invalidate_layout();
                                 v.rebuild_layout_if_ready();
+                                if v.map_signature() != before {
+                                    visible_change = true;
+                                }
                             }
                             last_layout_rebuild = Instant::now();
-                            visible_change = true;
                         }
                         prof_layout = layout_started.elapsed();
                         let topn_started = Instant::now();
@@ -1246,15 +1300,19 @@ impl DiskUsageView {
                                 && last_topn_rebuild.elapsed()
                                     >= topn_rebuild_interval(v.tree.nodes.len()));
                         if rebuild_topn && !v.projection_filter_active() {
+                            let before = v.top_signature();
                             v.rebuild_top_files();
                             last_topn_rebuild = Instant::now();
-                            visible_change = true;
+                            if v.top_signature() != before {
+                                visible_change = true;
+                            }
                         }
                         prof_topn = topn_started.elapsed();
                     }
                     if visible_change
                         || ((had_batch || had_progress)
-                            && last_repaint.elapsed() >= DU_PROGRESS_REPAINT)
+                            && last_repaint.elapsed()
+                                >= progress_repaint_interval(v.frame_cost.get()))
                     {
                         if !visible_change && !v.top_files_filtered() {
                             // Keep the live largest-files list in step with
@@ -1393,13 +1451,26 @@ impl DiskUsageView {
         // and a safe fallback during a still-running scan.
         let use_projection = self.projection_filter_active()
             && (!self.filter_pending || self.filtered_layout.is_some());
-        if !use_projection && self.layout_cache.is_none() {
-            self.layout_cache = Some(build_layout_node_with_mode(
+        let area = w * h;
+        if !use_projection && (self.layout_cache.is_none() || area > self.layout_cache_area) {
+            // Collect only what a map this size can show: on a tree of
+            // millions of nodes the rest is most of the work, and none of
+            // it reaches the screen.
+            let focus = self.focus_id();
+            let detail = LayoutDetail::for_screen(
+                subtree_bytes(&self.tree, focus, self.size_mode),
+                w,
+                h,
+                SCREEN_MIN_TILE_SIDE,
+            );
+            self.layout_cache = Some(build_layout_node_with_detail(
                 &self.tree,
-                self.focus_id(),
+                focus,
                 DU_LAYOUT_DEPTH,
                 self.size_mode,
+                detail,
             ));
+            self.layout_cache_area = area;
         }
         let layout = if use_projection {
             self.filtered_layout.as_ref()
@@ -1408,7 +1479,12 @@ impl DiskUsageView {
         };
         self.rects_cache.clear();
         if let Some(layout) = layout {
-            self.rects_cache = compute_treemap(layout, (0.0, 0.0, w, h), DU_LAYOUT_DEPTH);
+            self.rects_cache = compute_treemap_with_floor(
+                layout,
+                (0.0, 0.0, w, h),
+                DU_LAYOUT_DEPTH,
+                SCREEN_MIN_TILE_SIDE,
+            );
         }
         self.rebuild_rect_changes();
         let elapsed = started.elapsed();
@@ -1427,6 +1503,44 @@ impl DiskUsageView {
                 self.rects_cache.len()
             );
         }
+    }
+
+    /// Everything the map draws from its tiles, reduced to one number: which
+    /// tile, where to the pixel, and the size text of the tiles large enough
+    /// to print one. Two layouts with the same signature paint the same
+    /// picture, so a scan that only moved sizes below a pixel need not
+    /// repaint the map.
+    fn map_signature(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.rects_cache.len().hash(&mut hasher);
+        for r in &self.rects_cache {
+            r.node_id.hash(&mut hasher);
+            (
+                r.x.round() as i32,
+                r.y.round() as i32,
+                r.width.round() as i32,
+                r.height.round() as i32,
+            )
+                .hash(&mut hasher);
+            r.lays_out_children.hash(&mut hasher);
+            std::mem::discriminant(&r.file_category).hash(&mut hasher);
+            if tile_shows_size(r) {
+                humanize_bytes(r.size_bytes).hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    /// The largest-files list as one number, for the same purpose.
+    fn top_signature(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for entry in &self.top_files {
+            entry.node_id.hash(&mut hasher);
+            entry.size_bytes.hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     fn update_treemap_size(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
@@ -1770,10 +1884,38 @@ impl DiskUsageView {
         &mut self,
         changes: bool,
         dupes: bool,
+        zoom: Option<String>,
         _cx: &mut Context<Self>,
     ) {
         self.screenshot_changes = changes;
         self.screenshot_dupes = dupes;
+        self.screenshot_zoom = zoom;
+    }
+
+    /// Screenshot harness: walk `steps` from the current base, by folder
+    /// name, through the same calls a double click and the Up button make.
+    fn zoom_for_screenshot(&mut self, steps: &str, cx: &mut Context<Self>) {
+        for step in steps.split('/').filter(|step| !step.is_empty()) {
+            if step == ".." {
+                self.zoom_out(cx);
+                continue;
+            }
+            let child = self.tree.containers.get(&self.focus_id()).and_then(|members| {
+                members.iter().copied().find(|id| {
+                    self.tree
+                        .nodes
+                        .get(id)
+                        .is_some_and(|node| node.display_name == step)
+                })
+            });
+            match child {
+                Some(child) => self.zoom_into(child, cx),
+                None => {
+                    crate::log_warn!(90, "--du-zoom: no folder named {step} here");
+                    return;
+                }
+            }
+        }
     }
 
     /// The scan reached its Done message (not a user cancel): summarise it,
@@ -1786,6 +1928,9 @@ impl DiskUsageView {
             self.start_history_job(db, cx);
         } else {
             self.history = HistoryState::NoStore;
+        }
+        if let Some(steps) = self.screenshot_zoom.take() {
+            self.zoom_for_screenshot(&steps, cx);
         }
         if self.screenshot_dupes && !self.dupes_mode {
             self.toggle_dupes(cx);
@@ -2468,6 +2613,9 @@ impl DiskUsageView {
                     window.remove_window();
                 }))
         });
+        let zoom_target = self
+            .single_selected_container()
+            .filter(|id| *id != self.focus_id());
         // Keep the scan identity, progress and controls on one compact row at
         // normal window widths. The row wraps deliberately on small windows;
         // no action disappears and the treemap keeps the remaining height.
@@ -2476,15 +2624,7 @@ impl DiskUsageView {
             .items_center()
             .flex_wrap()
             .gap_2()
-            .child(
-                div()
-                    .min_w(px(120.0))
-                    .truncate()
-                    .text_scale_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.foreground)
-                    .child(SharedString::from(title)),
-            )
+            .child(self.base_path(title, cx))
             .child(
                 div()
                     .flex_1()
@@ -2669,6 +2809,18 @@ impl DiskUsageView {
             )
             .when_some(dock_button, |this, button| this.child(button))
             .child(
+                Button::new("du-zoom-in")
+                    .small()
+                    .icon(Icon::empty().path("icons/focus.svg"))
+                    .tooltip(tr!("Zoom into the selected folder"))
+                    .disabled(zoom_target.is_none())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(target) = zoom_target {
+                            this.zoom_into(target, cx);
+                        }
+                    })),
+            )
+            .child(
                 Button::new("du-up")
                     .small()
                     .icon(Icon::empty().path("icons/arrow-up.svg"))
@@ -2714,6 +2866,68 @@ impl DiskUsageView {
                         .child(SharedString::from(mode_line.join(" · "))),
                 )
             })
+    }
+
+    /// The header's path: the scan root, then every folder down to the
+    /// current base. Each folder above the base is a button that makes it
+    /// the base again; the base itself is bold and carries its size, since
+    /// the summary beside it describes the whole scan.
+    fn base_path(&self, title: String, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let mut crumbs: Vec<(Option<NodeId>, SharedString)> = vec![(None, title.into())];
+        for id in &self.zoom_path {
+            let name = self.tree.nodes.get(id).map_or_else(String::new, |node| {
+                crate::private_mode::present_leaf_str(&node.display_name, true)
+            });
+            crumbs.push((Some(*id), name.into()));
+        }
+        let last = crumbs.len() - 1;
+        let mut row = h_flex().min_w(px(120.0)).gap_1().items_center();
+        for (ix, (target, label)) in crumbs.into_iter().enumerate() {
+            if ix > 0 {
+                row = row.child(
+                    div()
+                        .flex_none()
+                        .text_scale_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("\u{203A}"),
+                );
+            }
+            let crumb = div()
+                .max_w(px(260.0))
+                .truncate()
+                .text_scale_sm()
+                .child(label);
+            row = row.child(if ix == last {
+                crumb
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.foreground)
+                    .into_any_element()
+            } else {
+                let hover = theme.foreground;
+                crumb
+                    .id(("du-crumb", ix))
+                    .cursor_pointer()
+                    .text_color(theme.muted_foreground)
+                    .hover(move |style| style.text_color(hover))
+                    .on_click(cx.listener(move |this, _, _, cx| this.zoom_to_crumb(target, cx)))
+                    .into_any_element()
+            });
+        }
+        if last > 0 {
+            let bytes = subtree_bytes(&self.tree, self.focus_id(), self.size_mode);
+            row = row.child(
+                div()
+                    .flex_none()
+                    .pl_1()
+                    .text_scale_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(SharedString::from(humanize_bytes(
+                        crate::private_mode::present_bytes(0x4455_4253, bytes),
+                    ))),
+            );
+        }
+        row
     }
 
     /// Right-side Top-N panel: scrollable list of the largest files
@@ -3136,9 +3350,10 @@ impl DiskUsageView {
             1 => self
                 .lead
                 .or_else(|| self.selected.iter().next().copied())
-                .and_then(|id| self.tree.nodes.get(&id))
-                .map(|n| {
-                    let size = size_for_mode(n.size_bytes, n.allocated_bytes, self.size_mode);
+                .and_then(|id| Some((id, self.tree.nodes.get(&id)?)))
+                .map(|(id, n)| {
+                    // A folder's own bytes are nothing: count what it holds.
+                    let size = subtree_bytes(&self.tree, id, self.size_mode);
                     format!(
                         "{}  {}",
                         crate::private_mode::present_leaf_str(
@@ -3152,10 +3367,7 @@ impl DiskUsageView {
                 let total: u64 = self
                     .selected
                     .iter()
-                    .filter_map(|id| self.tree.nodes.get(id))
-                    .map(|node| {
-                        size_for_mode(node.size_bytes, node.allocated_bytes, self.size_mode)
-                    })
+                    .map(|id| subtree_bytes(&self.tree, *id, self.size_mode))
                     .sum();
                 Some(
                     tr!(
@@ -3208,7 +3420,7 @@ impl DiskUsageView {
         h: f32,
         cx: &mut Context<Self>,
     ) -> gpui_component::menu::ContextMenu<gpui::Stateful<Div>> {
-        
+        let frame_started = Instant::now();
         let (w, h) = (w.max(260.0), h.max(220.0));
         let view = cx.entity().clone();
         let weak_bg_menu = cx.weak_entity();
@@ -3377,7 +3589,7 @@ impl DiskUsageView {
             } else {
                 r.width >= 60.0 && r.height >= 24.0
             };
-            let show_size = !r.lays_out_children && r.width >= 80.0 && r.height >= 40.0;
+            let show_size = tile_shows_size(r);
             let selected = visible_selection.contains(&node_id);
             let dimmed = (!self.filter_results_only
                 || (self.filter_pending && self.filtered_layout.is_none()))
@@ -3514,6 +3726,16 @@ impl DiskUsageView {
             // parity); double click on a container zooms in. Right
             // click opens the context menu below (zoom-out moved to
             // the background menu / the menu itself).
+            // A folder is a folder whether or not its children are drawn:
+            // the deepest drawn level and folders too small to show their
+            // content zoom on a double click like any other.
+            let is_container_node = has_children
+                || self
+                    .tree
+                    .nodes
+                    .get(&node_id)
+                    .map(|n| matches!(n.kind, ferail_disk_usage::NodeKind::Container))
+                    .unwrap_or(false);
             rect = rect.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.is_right_click() {
                     return; // handled by the context menu
@@ -3522,7 +3744,7 @@ impl DiskUsageView {
                 // DiskUsage key context (Enter/Backspace/Escape/...)
                 // applies immediately.
                 this.focus_handle.focus(window, cx);
-                if event.click_count() >= 2 && has_children {
+                if event.click_count() >= 2 && is_container_node {
                     this.select_only(node_id, cx);
                     this.zoom_into(node_id, cx);
                 } else if event.modifiers().platform {
@@ -3538,13 +3760,6 @@ impl DiskUsageView {
             // record the target and apply the Finder rule (a member
             // keeps the whole selection, an outsider retargets to just
             // itself) BEFORE the deferred menu build reads the state.
-            let is_container_node = has_children
-                || self
-                    .tree
-                    .nodes
-                    .get(&node_id)
-                    .map(|n| matches!(n.kind, ferail_disk_usage::NodeKind::Container))
-                    .unwrap_or(false);
             rect = rect.on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, _, cx| {
@@ -3582,53 +3797,105 @@ impl DiskUsageView {
                     .border_color(outline),
             );
         }
-        if du_profile() {
-            // Paints after every rect: elapsed covers element build, taffy
-            // layout, prepaint and the rect paint pass of this frame.
-            let built_at = Instant::now();
-            let rects = self.rects_cache.len();
-            container = container.child(
-                canvas(|_, _, _| {}, move |_, _, _, _| {
+        // Paints after every tile: the elapsed time covers this frame's
+        // element build, layout, prepaint and tile paint. It paces the
+        // repaints a running scan asks for (`progress_repaint_interval`).
+        let rects = self.rects_cache.len();
+        let frame_cost = self.frame_cost.clone();
+        let profile = du_profile();
+        container = container.child(
+            canvas(|_, _, _| {}, move |_, _, _, _| {
+                let cost = frame_started.elapsed();
+                frame_cost.set(cost);
+                if profile {
                     eprintln!(
                         "du-prof frame build_to_paint_us={} rects={rects}",
-                        built_at.elapsed().as_micros()
+                        cost.as_micros()
                     );
-                })
-                .absolute()
-                .size_0(),
-            );
-        }
+                }
+            })
+            .absolute()
+            .size_0(),
+        );
         container
     }
 
-    /// Zoom into `target` (clicked container rect). Pushes onto the
-    /// zoom path and rebuilds the cached layout against the current
-    /// treemap size.
+    /// Take the folder `target` as the base of the map. The scan is not
+    /// touched: the map is laid out again from the tree already in memory,
+    /// with its full depth spent below the new base, and a scan still
+    /// running keeps filling every folder, the ones out of view included.
     pub fn zoom_into(&mut self, target: NodeId, cx: &mut Context<Self>) {
-        // Ignore the root, already focused.
         if target == self.focus_id() {
             return;
         }
-        self.zoom_path.push(target);
+        let path = self.zoom_chain(target);
+        self.set_zoom_path(path, cx);
+    }
+
+    /// One level up: the parent of the current base becomes the base, and
+    /// the folder just left is selected so it is easy to find again.
+    pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
+        let mut path = self.zoom_path.clone();
+        if let Some(left) = path.pop() {
+            self.set_zoom_path(path, cx);
+            self.select_only(left, cx);
+        }
+    }
+
+    /// Jump to a base named in the header's path: `None` is the scan root.
+    fn zoom_to_crumb(&mut self, target: Option<NodeId>, cx: &mut Context<Self>) {
+        let path = target.map_or_else(Vec::new, |id| self.zoom_chain(id));
+        let left = self.zoom_path.get(path.len()).copied();
+        self.set_zoom_path(path, cx);
+        if let Some(left) = left {
+            self.select_only(left, cx);
+        }
+    }
+
+    /// The folders from just under the scan root down to `target`: the
+    /// header's path, and what one level up walks back through.
+    fn zoom_chain(&self, target: NodeId) -> Vec<NodeId> {
+        let mut chain = Vec::new();
+        let mut current = target;
+        // Bounded: a path is never deeper than this, and a damaged parent
+        // table must not spin here.
+        for _ in 0..4096 {
+            if current == self.root_id {
+                chain.reverse();
+                return chain;
+            }
+            chain.push(current);
+            match self.path_arena.parent_for(current) {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+        // No known way up to the root: stack the target on the current
+        // base, which at least keeps one level up meaningful.
+        let mut path = self.zoom_path.clone();
+        path.push(target);
+        path
+    }
+
+    fn set_zoom_path(&mut self, path: Vec<NodeId>, cx: &mut Context<Self>) {
+        if path == self.zoom_path {
+            return;
+        }
+        self.zoom_path = path;
+        // The base fills the map: selected, it would only outline the
+        // whole map.
+        let base = self.focus_id();
+        if self.selected.remove(&base) && self.lead == Some(base) {
+            self.lead = self.selected.iter().next().copied();
+        }
         self.invalidate_layout();
         self.rebuild_layout_if_ready();
         if self.projection_filter_active() {
             self.schedule_filter_projection(cx);
+        } else {
+            self.rebuild_top_files();
         }
         cx.notify();
-    }
-
-    /// Pop one level of zoom (Cmd+Up or backspace-like) and rebuild
-    /// the cached layout against the current treemap size.
-    pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
-        if self.zoom_path.pop().is_some() {
-            self.invalidate_layout();
-            self.rebuild_layout_if_ready();
-            if self.projection_filter_active() {
-                self.schedule_filter_projection(cx);
-            }
-            cx.notify();
-        }
     }
 }
 
@@ -4266,6 +4533,11 @@ impl Render for DiskUsageView {
         }
         crate::private_mode::protect(content, cx)
     }
+}
+
+/// A tile prints its size under its name from this size up.
+fn tile_shows_size(rect: &TreemapRect) -> bool {
+    !rect.lays_out_children && rect.width >= 80.0 && rect.height >= 40.0
 }
 
 /// Smallest side of a selected tile whose own border still reads as a

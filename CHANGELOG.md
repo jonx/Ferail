@@ -8,6 +8,31 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Disk Usage: navigate into a folder and back.** Any folder can become
+  the base of the map: double-click it, or select it and press Enter or the
+  new toolbar button. The header shows the path from the scanned folder
+  down to the base, with the base's size, and each folder in that path is a
+  button to go back up; the Up button goes to the parent and selects the
+  folder you just left. The largest-files list follows the base. Zooming
+  never rescans: the map is redrawn from what is already in memory, and a
+  scan still running keeps filling the folders out of view, so coming back
+  out loses nothing. Before, folders at the deepest drawn level could not
+  be opened by a double click, and a zoomed map gave no sign of where it
+  was.
+
+- **Disk Usage stays light on very large trees.** A map has only so many
+  pixels: tiles thinner than three pixels are no longer drawn or even
+  collected, the map is not repainted when a scan changes nothing by a
+  pixel, and the running counters slow down when a frame is expensive. On
+  a 2.9 million file tree the map went from 7.196 tiles to 2.478 and each
+  frame from about 130 ms to 25 ms in a development build, with the same
+  readable picture. The areas of thousands of specks now show as the plain
+  colour of their folder.
+
+- **Disk Usage: a selected folder shows its real size in the footer.** It
+  read *0 B*, because only the folder's own bytes were counted, not what it
+  holds.
+
 - **Get Info no longer shows two rows with the same label.** On macOS the
   row holding the system type identifier (`public.jpeg`) was called *Type*,
   which French and Italian translate like *Kind*, the row just above it. It
