@@ -188,6 +188,12 @@ its row is marked not `composable`: valid for that folder, never reused
 inside a larger walk. Rows written before the `composable` column existed
 read as not composable.
 
+Telling that a file has several links takes its link count
+(`ferail_fs_native::LINK_COUNTS_KNOWN`). Unix listings carry it. The
+Windows listing carries the file identity but not the count, so every file
+there is treated as possibly linked: sizes are exact, each measured folder
+keeps its own row, and no subtotal is stored or reused.
+
 ## Pacing
 
 The file list's passes are ambient: nobody asked for them. They read with two

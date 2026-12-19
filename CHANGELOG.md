@@ -145,7 +145,9 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
   what that measurement found, and coming back to the parent reuses the
   subfolders already measured instead of reading the whole tree again. A
   measurement interrupted because you moved on keeps the subfolders it had
-  finished. Sizes stay exact; Refresh still measures everything afresh.
+  finished. Sizes stay exact; Refresh still measures everything afresh. This
+  applies to macOS and Linux: on Windows a folder's own size is remembered,
+  but opening one of its subfolders measures that subfolder again.
 
 ## 0.8.2 - 2026-12-15
 

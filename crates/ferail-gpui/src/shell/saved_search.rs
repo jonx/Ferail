@@ -818,7 +818,7 @@ mod tests {
                 std::fs::write(root.join(name), name).unwrap();
             }
             // The walker canonicalizes its root: compare like with like.
-            Self(std::fs::canonicalize(root).unwrap())
+            Self(crate::shell::canonicalize_for_identity(root))
         }
     }
 

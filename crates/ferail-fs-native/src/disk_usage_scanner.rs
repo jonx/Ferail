@@ -519,6 +519,16 @@ pub struct SubtreeWalk {
     pub subtotals: Vec<DirectorySubtotal>,
 }
 
+/// Whether a directory listing says how many hard links each file has.
+///
+/// A subtotal is only safe to reuse inside a larger walk when no file under
+/// it has a second link somewhere else, and that takes the link count. Unix
+/// listings carry it. The Windows listing (one query per directory) carries
+/// the file identity but not the count, so every file there is treated as
+/// possibly linked: totals stay exact, no walk is `composable`, and no
+/// subtotal is reported.
+pub const LINK_COUNTS_KNOWN: bool = !cfg!(windows);
+
 /// One directory waiting to be read, with the subtotal slot its contents
 /// are summed into.
 struct SubtotalDir {
@@ -1034,9 +1044,13 @@ mod tests {
             let walk = incremental(root, background, 4, 1, None);
             assert!(walk.complete);
             assert_eq!(walk.totals, plain);
-            assert!(walk.composable);
+            assert_eq!(walk.composable, LINK_COUNTS_KNOWN);
             assert_eq!(walk.reused, 0);
             assert_eq!(walk.oldest_reused_unix, None);
+            if !LINK_COUNTS_KNOWN {
+                assert!(walk.subtotals.is_empty());
+                continue;
+            }
             assert_eq!(
                 walk.subtotals,
                 vec![DirectorySubtotal {
@@ -1098,6 +1112,10 @@ mod tests {
             .unwrap();
         let walk = incremental(root, false, 1, 1, None);
         assert_eq!((walk.totals.apparent, walk.totals.files, walk.totals.dirs), (7, 1, 3));
+        if !LINK_COUNTS_KNOWN {
+            assert!(walk.subtotals.is_empty());
+            return;
+        }
         assert_eq!(walk.subtotals.len(), 1);
         assert_eq!(walk.subtotals[0].path, root.join("x"));
         let x = walk.subtotals[0].totals;
@@ -1153,7 +1171,12 @@ mod tests {
             .iter()
             .map(|s| (s.path.clone(), s.totals.apparent))
             .collect();
-        assert_eq!(kept, vec![(root.join("done"), 5)]);
+        let expected = if LINK_COUNTS_KNOWN {
+            vec![(root.join("done"), 5)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(kept, expected);
     }
 
     /// The same promise on the threaded, depth-first background walk,

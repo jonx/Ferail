@@ -829,6 +829,10 @@ mod tests {
     /// opening the folder afterwards walks nothing.
     #[test]
     fn opening_a_measured_folder_is_answered_from_its_subtotals() {
+        if !ferail_fs_native::LINK_COUNTS_KNOWN {
+            // No subtotals without link counts: see `LINK_COUNTS_KNOWN`.
+            return;
+        }
         let root = scratch_tree("drill");
         let big = root.join("big");
         let db = Arc::new(Mutex::new(MetadataDb::in_memory().unwrap()));
@@ -872,6 +876,10 @@ mod tests {
     /// part. Refresh reads everything.
     #[test]
     fn a_walk_reuses_valid_subtotals_and_refresh_does_not() {
+        if !ferail_fs_native::LINK_COUNTS_KNOWN {
+            // No subtotals without link counts: see `LINK_COUNTS_KNOWN`.
+            return;
+        }
         let root = scratch_tree("reuse");
         let big = root.join("big");
         let db = Arc::new(Mutex::new(MetadataDb::in_memory().unwrap()));

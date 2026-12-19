@@ -59,6 +59,7 @@ pub use archive::{
 pub use disk_usage_scanner::{
     recursive_size, recursive_totals, recursive_totals_incremental, DirectorySubtotal,
     KnownSubtotal, SubtreeTotals, SubtreeWalk, SubtreeWalkOptions, DEFAULT_DU_BATCH,
+    LINK_COUNTS_KNOWN,
 };
 pub use dupes::{
     clone_dedup, file_content_hash, CachedHash, DupeFact, DupeHashCache, DupeMember, DupeMode, DupeOpts, DupePhase, DupeStats,

@@ -359,6 +359,11 @@ Net-new, but each sits on plumbing that already exists.
   `dupes.rs` returns no identity off unix, so each hard link counts as its own
   copy and "reclaimable" overstates there, in Find Duplicates and in the Disk
   Usage overlay. Read the volume serial and file index on a worker.
+- **Windows: folder-size subtotals.** The Windows directory listing does not
+  say how many hard links a file has, so no subtotal is stored or reused there
+  ([FRESHNESS.md](docs/features/FRESHNESS.md#subtotals-one-walk-serves-the-folders-below-it)).
+  Take the link count from the NTFS index where a volume has one, and qualify
+  on Windows.
 - Add slow-path tests or fixtures for slow folders, network volumes, cloud
   placeholders, permission failures and stale worker results.
 - Streaming-enumeration tests: delayed and full-channel cancellation, stale
