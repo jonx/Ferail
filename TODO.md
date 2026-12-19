@@ -83,12 +83,6 @@ here and let [CHANGELOG.md](CHANGELOG.md) and git history carry the record.
 
 Net-new, but each sits on plumbing that already exists.
 
-- **Smart Folders / Saved Searches.** Wire the reserved
-  `FavoriteTarget::SavedSearch` (favorites.rs) into a real feature: pin a
-  search as a favorite that re-runs live on click, Spotlight-backed where
-  available, with the search glyph already rendering. Mostly wiring (a
-  favorite type plus a persistent search identity; search mode is ephemeral
-  per tab today), not new architecture.
 - **File-level frecency feeding search ranking.** Extend the Ant Trail, which
   already logs folder visits in SQLite with a decay concept, to file opens, and
   feed frequency × recency × relevance into result ordering. Shares the
@@ -191,7 +185,11 @@ Net-new, but each sits on plumbing that already exists.
 
 - Filter chips (kind / date / size), query operators, and glob or regex
   queries.
-- Saved smart folders: see **Smart Folders / Saved Searches** above.
+- Saved searches: a saved search refreshes by running its whole search
+  again. A live `MDQuery` would deliver Spotlight deltas without a pass, and
+  FSEvents under the root could trigger a pass only when something changed.
+- Saved searches: edit the query, root or options of an existing one in
+  place. The way to change one is to save a new search and remove the old.
 - **Qualify the NTFS index on Windows.** The shared per-volume index, its USN
   journal replay and the name search over it are unit-tested and type-checked
   only. Work the checklist in

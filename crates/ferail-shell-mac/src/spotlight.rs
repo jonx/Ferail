@@ -13,7 +13,7 @@
 //! walk honors a cooperative `cancel` flag (the child process is killed
 //! when it trips).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 /// Where Spotlight should look.
@@ -64,6 +64,37 @@ pub fn spotlight_available() -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub fn spotlight_available() -> bool {
+    false
+}
+
+/// Whether `mdutil -s` output says the volume has no Spotlight index.
+/// Only the explicit statement counts: an unknown or unreadable state is
+/// treated as indexed, so a query on an ordinary volume is never doubled
+/// by a walk.
+fn status_says_indexing_disabled(status: &str) -> bool {
+    status.contains("Indexing disabled")
+}
+
+/// True when Spotlight keeps no index for the volume mounted at
+/// `volume_root` (an exFAT stick, a volume the user turned indexing off
+/// for). A query there answers with nothing however many files match,
+/// so the caller must walk instead. Pass the mount point: `mdutil`
+/// reports an unknown state for a folder inside a volume. NOT cheap:
+/// spawns `mdutil` and waits, worker-thread only.
+#[cfg(target_os = "macos")]
+pub fn spotlight_indexing_disabled(volume_root: &Path) -> bool {
+    ferail_core::path_guard::assert_off_ui_thread("spotlight_indexing_disabled");
+    std::process::Command::new("mdutil")
+        .arg("-s")
+        .arg(volume_root)
+        .env("LC_ALL", "C")
+        .output()
+        .ok()
+        .is_some_and(|out| status_says_indexing_disabled(&String::from_utf8_lossy(&out.stdout)))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn spotlight_indexing_disabled(_volume_root: &Path) -> bool {
     false
 }
 
@@ -144,6 +175,23 @@ pub fn spotlight_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_explicit_statement_counts_as_an_unindexed_volume() {
+        assert!(status_says_indexing_disabled(
+            "/System/Volumes/Data/Volumes/Stick:\n\tIndexing disabled.\n"
+        ));
+        assert!(!status_says_indexing_disabled(
+            "/System/Volumes/Data/Volumes/Work:\n\tIndexing enabled. \n"
+        ));
+        assert!(!status_says_indexing_disabled(
+            "/System/Volumes/Data:\n\tIndex is read-only.\n"
+        ));
+        assert!(!status_says_indexing_disabled(
+            "/System/Volumes/Data/Users/x:\n\tError: unknown indexing state.\n"
+        ));
+        assert!(!status_says_indexing_disabled(""));
+    }
 
     #[test]
     fn args_everywhere_natural_language() {

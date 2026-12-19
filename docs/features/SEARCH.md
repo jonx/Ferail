@@ -18,6 +18,7 @@ cancellable.
 <!-- toc depth=2 -->
 
 - [What is built](#what-is-built)
+- [Saved searches](#saved-searches)
 - [Filter tokens](#filter-tokens)
 - [The three tiers](#the-three-tiers)
 - [Rely on the OS index where it exists](#rely-on-the-os-index-where-it-exists)
@@ -41,24 +42,83 @@ to escalate the in-directory filter into a recursive / Spotlight search of the
 current folder and below. Esc clears. The engine is selectable in Settings →
 Search & Duplicates. A result file's **Open in New Tab** context command opens
 its containing folder in a new tab and selects the exact result; a result
-folder opens directly.
+folder opens directly. **Refresh** on a results listing runs the same search
+again, with the options it first ran with.
 
 **Honest scope: this is the mechanism, not Finder-grade search UX.** What
 ships is a *single query box*: free text (substring/name via the walker, or
 Spotlight's natural-language name+content query) plus the structured
 [filter tokens](#filter-tokens) below, streamed into the list with the hit's
-location shown. What it deliberately does **not** have yet, and where the
-system explorers are still ahead: filter chips as first-class UI, **saved
-smart folders**, and **live-updating** results. Those are the real
-follow-ups.
+location shown, and [saved searches](#saved-searches) that keep themselves
+current. Filter chips as first-class UI are the open follow-up.
 
-A pinned, live "smart folder" tab is the highest-value next step, and it's
-cheap *if Spotlight-backed*: a live `MDQuery` (or a debounced `mdfind` re-run on
-an FSEvents tick) gets deltas from the OS index without us walking the disk,
-which is exactly how Finder keeps its smart folders fresh. Walker-backed views
-and duplicate results are expensive to keep live and should stay snapshots
-(re-run on demand). So the model is: ephemeral results tabs by default; opt-in
-pin → a Spotlight-backed live tab.
+A results listing is a snapshot. The one exception is a saved search.
+
+## Saved searches
+
+A saved search is a favorite that stores a question and nothing of its
+answer. Opening it runs the search against the disk as it is.
+
+**What is stored.** `ferail_core::favorites::SavedSearch`, as JSON in the
+favorite's target: the root folder, the query as typed (filter tokens
+included), *match path*, *include hidden*, and the engine preference in force
+when it was saved. A saved search therefore keeps asking the same question
+when the global search preferences change. Two searches with the same root,
+query and options are the same favorite whatever they are called; the engine
+is how the answer is fetched and does not distinguish them.
+
+**Saving.** The bookmark button in a results header, or **Save Search…**
+(View menu, command palette), asks for a name and proposes the query. Tag
+results are pinned from the tag itself and are not saved this way.
+
+**Opening.** A click on the favorite goes to the root folder, then runs the
+search there; Cmd-click does so in a new tab, Return on the focused row in the
+current one. The root is the tab's folder, so Back, the breadcrumb, closing
+the results and every row's path behave as after a typed search. The filter
+field shows the query; editing it starts an ordinary search.
+
+**Recognising one.** The sidebar row, the tab and the header pill all carry
+the saved-search glyph and the favorite's name. The header adds the query and
+engine, and replaces the Save button with the age of the listing: *Updated
+just now*, *Updated 3 min ago*.
+
+**The context menu** offers Rename, Change Icon, Reset Icon, Change Folder
+and Remove from Favorites. A search whose root is gone is dimmed like any
+[unavailable favorite](FAVORITES.md#8-unavailable-and-broken-favorites) and
+opens the same Locate / Remove / Keep dialog; Locate moves the search to the
+chosen folder.
+
+### Staying current
+
+While its tab is in front, a saved search runs its own search again in the
+background and replaces the listing only when the answer changed.
+
+| Rule | Value |
+| --- | --- |
+| Which listing refreshes | The active tab of the active window. A tab in the back waits, and refreshes as soon as it comes forward if a pass is due. |
+| When a pass may start | Nothing is loading and the window has seen no key, click or scroll for 1,5 s. |
+| Gap between passes | Twenty times the duration of the last pass, never under 30 s. A pass that takes a minute runs every twenty. |
+| Nothing changing | Each pass that agrees with the listing doubles the gap, up to sixteen times (8 min at the floor). A pass that finds a change, or a key, click or scroll in the window, brings the gap back. |
+| Cost of a pass | Its own thread at utility priority; a walk reads with at most two readers at the same priority. |
+| What a pass changes | Nothing, when it finds the same files in the same state: only the age in the header resets. Otherwise the rows are replaced in one step, keeping sort, scroll and the selection of what is still there. |
+| When the rows may be replaced | After 1,5 s without input, with no name being edited and nothing being dragged. |
+| Leaving | Switching tab, navigating, closing the results or removing the favorite cancels the pass in flight. |
+| Size limit | 200.000 rows. A larger listing is not refreshed by itself; its header says *Refresh to update*. |
+| Safe mode | No pass runs. |
+
+"The same files in the same state" is a `ResultFingerprint`: the row count
+and an order-independent sum over every row's path, size and modification
+time. The pass that fills the listing computes one on the worker and each
+refresh pass computes its own, so comparing two listings costs nothing on the
+UI thread. A refresh pass stages its rows off-thread (`SearchSink::stage`) and
+hands them over whole; the swap is the one an in-place directory reload uses
+(`FileListDelegate::replace_entries`).
+
+The cost-proportional gap is what bounds the load: whatever the size of the
+tree, refreshing takes at most about one part in twenty of the time, on
+threads that yield to everything interactive. The doubling takes that down to
+about one part in three hundred for a window left open on a tree where nothing
+moves.
 
 ## Filter tokens
 
@@ -169,8 +229,15 @@ nothing usable; macOS already ships Spotlight, kept live by FSEvents.
   name *and* content matches against an index the OS maintains for us: instant
   whole-disk search at ~zero ongoing CPU, nothing for us to build, store, or
   keep warm. **This is the default Tier 2 engine and the one to rely on
-  whenever it is available.** Fall back to a Tier 1 live walk only for paths
-  Spotlight excludes (some external/network volumes, `mdutil`-disabled trees).
+  whenever it is available.** An index buys speed, never the answer: when
+  Spotlight names nothing, the walker confirms it by reading the disk, because
+  the folder may sit outside the index (a temporary folder, one on the Privacy
+  list, a `.noindex` tree) or the volume may keep none (an exFAT stick). On a
+  volume `mdutil` reports as unindexed that walk is the search and runs at
+  full speed; elsewhere it is a check on a probably-true "nothing" and reads
+  at utility priority with two readers, so a query that matches nothing stays
+  cheap. A partial answer cannot be detected: files in an excluded subfolder
+  of an indexed root are found by the walker engine only.
 - **Windows: NTFS MFT + USN journal.** Read the Master File Table directly for
   an instant whole-volume name index, and tail the USN change journal to keep
   it live. This is how "Everything" achieves its speed. It typically requires
@@ -267,6 +334,12 @@ preview, context menus, and file operations keep working. Tier 2 engines such
 as Spotlight emit paths that are converted to the same table rows; platform
 shell crates return data only and paint no UI.
 
+Every engine delivers through a `SearchSink`, which either streams batches to
+the tab or stages them for a [saved search's refresh pass](#staying-current),
+and keeps the running `ResultFingerprint` in both cases. The surface keeps the
+`SearchConfig` it launched with, so Refresh and a refresh pass ask the same
+question even after the global preferences change.
+
 ## Build order
 
 1. **Tier 1 walker + tab result surface.** Shipped; self-contained, exercises
@@ -282,3 +355,7 @@ shell crates return data only and paint no UI.
 - `cargo check -p ferail-fs-native -p ferail-gpui`; `cargo test` for the
   walker (match correctness, cancellation, stale-generation drop).
 - One screenshot of streaming results into the list.
+- Saved searches: `--search-subtree <q> --save-search <name>` saves, and
+  `--open-saved-search <name>` opens, in the
+  [screenshot harness](SCREENSHOTS.md). `FERAIL_SEARCH_REFRESH_MS=<n>` shortens
+  the refresh floor, poll and quiet time so a capture can watch a refresh.

@@ -50,12 +50,24 @@ pub struct ToolResultSurface {
 }
 
 impl ToolResultSurface {
-    pub fn search(needle: String, root: PathBuf, engine_label: &'static str) -> Self {
+    pub fn search(
+        needle: String,
+        root: PathBuf,
+        engine_label: &'static str,
+        config: crate::feature_settings::SearchConfig,
+        tag: Option<String>,
+        saved: Option<SavedSearchLink>,
+    ) -> Self {
         Self {
             mode: ToolResultMode::Search(SearchMode {
                 needle,
                 root,
                 engine_label,
+                config,
+                tag,
+                saved,
+                started: std::time::Instant::now(),
+                freshness: SearchFreshness::default(),
             }),
         }
     }
@@ -242,6 +254,51 @@ pub struct SearchMode {
     /// Which engine produced these results, for the breadcrumb label
     /// ("Spotlight" / "Subtree").
     pub engine_label: &'static str,
+    /// The options this search runs with. A saved search carries its
+    /// own; any other search takes the global preferences at launch.
+    /// Held here so running it again asks the same question.
+    pub config: crate::feature_settings::SearchConfig,
+    /// The Finder tag this surface lists, for a tag search.
+    pub tag: Option<String>,
+    /// The saved search this surface shows, when it was opened from one
+    /// or has just been saved.
+    pub saved: Option<SavedSearchLink>,
+    /// When the pass that fills the listing started.
+    pub started: std::time::Instant,
+    /// How current the listing is, and the refresh pass in flight.
+    pub freshness: SearchFreshness,
+}
+
+/// The saved-search favorite a result surface belongs to.
+#[derive(Clone, Debug)]
+pub struct SavedSearchLink {
+    pub id: ferail_core::favorites::FavoriteId,
+    /// The favorite's label when the surface opened, for the header.
+    pub name: String,
+}
+
+/// How current a search listing is. All in memory and read by render:
+/// nothing here touches the disk.
+#[derive(Clone, Debug, Default)]
+pub struct SearchFreshness {
+    /// When the listing was last known to match the disk: the end of the
+    /// pass that filled it, or of the last refresh pass that agreed with
+    /// it or replaced it.
+    pub confirmed: Option<std::time::Instant>,
+    /// When the last pass ended, whatever its outcome. Paces the next.
+    pub last_pass: Option<std::time::Instant>,
+    /// How long the last pass took. The next waits a multiple of it.
+    pub last_cost: Option<std::time::Duration>,
+    /// Refresh passes in a row that agreed with the listing. Each one
+    /// stretches the wait for the next.
+    pub quiet_passes: u32,
+    /// What the listing holds, to tell a pass that found the same thing
+    /// from one that found something new.
+    pub fingerprint: Option<super::saved_search::ResultFingerprint>,
+    /// The refresh pass in flight. Dropping the surface cancels it.
+    pub refreshing: Option<Arc<super::saved_search::CancelOnDrop>>,
+    /// The listing is too large to refresh by itself.
+    pub too_large: bool,
 }
 
 /// State for a duplicate-finder result surface. Like [`SearchMode`]

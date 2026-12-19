@@ -72,6 +72,7 @@ pub use magic::{
 };
 pub use paths::home_dir;
 pub use perceptual::PerceptualThumbnail;
+pub use directory_reader::{lower_current_thread_priority, WalkPriority};
 pub use search::{SearchHit, SearchQuery, SearchStats, DEFAULT_SEARCH_BATCH};
 pub use volumes::list_volumes;
 #[cfg(not(target_os = "macos"))]

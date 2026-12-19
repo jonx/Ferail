@@ -116,5 +116,4 @@ its host element with `on_prepaint` and sizes the treemap from that container.
 
 - Let Search and Duplicate Finder expose richer tool-specific filters inside
   their result bodies.
-- Consider saved tool-result identities for Smart Folders / Saved Searches.
 - Let Verify reveal rows, copy/export failures and optionally enumerate extras.

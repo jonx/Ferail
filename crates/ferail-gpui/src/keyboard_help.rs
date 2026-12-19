@@ -113,6 +113,7 @@ fn action_for_command(id: ferail_core::commands::CommandId) -> Option<Box<dyn gp
         "view.cycle_sidebar_size" => Box::new(CycleSidebarSize),
         "view.reset_sidebar_order" => Box::new(ResetSidebarOrder),
         "view.close_results" => Box::new(CloseToolResult),
+        "view.save_search" => Box::new(crate::shell::SaveSearch),
         "disk_usage.open_in_window" => Box::new(PopOutDiskUsage),
         "file.cut" => Box::new(CutFiles),
         "file.open_terminal_here" => Box::new(OpenTerminalHere),

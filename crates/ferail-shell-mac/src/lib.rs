@@ -56,7 +56,9 @@ mod video_overlay;
 /// Spotlight-backed global search (Tier 2). Cross-platform module with
 /// internal cfg gates: non-macOS builds get unsupported stubs.
 pub mod spotlight;
-pub use spotlight::{spotlight_available, spotlight_search, SpotlightScope};
+pub use spotlight::{
+    spotlight_available, spotlight_indexing_disabled, spotlight_search, SpotlightScope,
+};
 
 /// AppKit-sourced facts for the Get Info panel (UTI, localized Kind,
 /// date-added, Finder attribute bits). Cross-platform module with internal

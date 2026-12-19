@@ -1,9 +1,8 @@
 //! Favorite shortcut data model: pure data, no UI, no filesystem.
 //!
 //! A favorite is the user's pinned reference to a location: folder,
-//! volume, application bundle, and (reserved) saved searches and
-//! tags. Identity is a stable UUID that survives renames, moves,
-//! and "Locate..." repointing. Ordering is fractional so a single
+//! volume, application bundle, saved search or tag. Identity is a
+//! stable UUID that survives renames, moves, and "Locate..." repointing. Ordering is fractional so a single
 //! reorder writes one row instead of the whole list. Persistence is
 //! handled by `ferail-meta`; in-memory observation and the §5
 //! favorites index live in `ferail-gpui::favorites`.
@@ -45,9 +44,9 @@ pub enum FavoriteKind {
     Folder,
     Volume,
     Application,
-    /// Reserved for a future iteration: saved search queries.
+    /// A saved search: a query, its root and its options, run on demand.
     SavedSearch,
-    /// Reserved for a future iteration: Finder tag favorites.
+    /// A Finder tag: opening it lists the items carrying that tag.
     Tag,
 }
 
@@ -79,7 +78,9 @@ pub enum FavoriteTarget {
     /// subsequent on-disk renames do not re-canonicalize, so the favorite
     /// can detect Missing state by comparing against this stored path.
     Path(PathBuf),
-    /// Reserved: saved-search query string.
+    /// A saved search, as the JSON [`SavedSearch::to_value`] writes. Kept
+    /// as text so a value written by a newer version survives a round
+    /// trip through this one untouched.
     SavedSearch(String),
     /// Reserved: Finder tag identifier.
     Tag(String),
@@ -106,6 +107,98 @@ impl FavoriteTarget {
             Self::Path(p) => Some(p.as_path()),
             _ => None,
         }
+    }
+    /// The saved search this target stores, when it is one and this
+    /// version can read it.
+    pub fn saved_search(&self) -> Option<SavedSearch> {
+        match self {
+            Self::SavedSearch(value) => SavedSearch::parse(value),
+            _ => None,
+        }
+    }
+}
+
+/// What a saved-search favorite stores: everything needed to run the
+/// search again, and nothing of what it found. Results are never
+/// persisted: opening the favorite runs the query against the disk as
+/// it is.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedSearch {
+    /// Format version, [`SavedSearch::VERSION`] when written here.
+    pub v: u32,
+    /// Folder the search runs below.
+    pub root: String,
+    /// The query as typed, structured tokens included.
+    pub query: String,
+    /// Match the path below the root instead of the name alone.
+    #[serde(default)]
+    pub match_path: bool,
+    /// Search hidden items too.
+    #[serde(default)]
+    pub include_hidden: bool,
+    /// Engine preference in force when the search was saved (`auto`,
+    /// `spotlight` or `walker`), so the saved search keeps answering the
+    /// way it did when the global preference changes later.
+    #[serde(default)]
+    pub engine: String,
+}
+
+impl SavedSearch {
+    pub const VERSION: u32 = 1;
+
+    pub fn new(
+        root: &Path,
+        query: &str,
+        match_path: bool,
+        include_hidden: bool,
+        engine: &str,
+    ) -> Self {
+        Self {
+            v: Self::VERSION,
+            root: root.to_string_lossy().into_owned(),
+            query: query.trim().to_string(),
+            match_path,
+            include_hidden,
+            engine: engine.to_string(),
+        }
+    }
+
+    /// Read a stored value. `None` for anything this version cannot run:
+    /// text that is not the JSON shape, a newer format, an empty query or
+    /// a root that is not absolute.
+    pub fn parse(value: &str) -> Option<Self> {
+        let search: Self = serde_json::from_str(value).ok()?;
+        let runnable = search.v >= 1
+            && search.v <= Self::VERSION
+            && !search.query.trim().is_empty()
+            && Path::new(&search.root).is_absolute();
+        runnable.then_some(search)
+    }
+
+    pub fn to_value(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    pub fn root_path(&self) -> PathBuf {
+        PathBuf::from(&self.root)
+    }
+
+    /// The same search below another folder (Locate, after the root moved).
+    pub fn with_root(&self, root: &Path) -> Self {
+        Self {
+            root: root.to_string_lossy().into_owned(),
+            ..self.clone()
+        }
+    }
+
+    /// Whether `other` is the same search: same root, query and options.
+    /// The engine is how the answer is fetched, not what is asked, so it
+    /// does not make two searches different.
+    pub fn same_search(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.query == other.query
+            && self.match_path == other.match_path
+            && self.include_hidden == other.include_hidden
     }
 }
 
@@ -180,7 +273,9 @@ impl Favorite {
                 .and_then(|s| s.to_str())
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| p.to_string_lossy().into_owned()),
-            FavoriteTarget::SavedSearch(q) => q.clone(),
+            FavoriteTarget::SavedSearch(value) => SavedSearch::parse(value)
+                .map(|search| search.query)
+                .unwrap_or_else(|| value.clone()),
             FavoriteTarget::Tag(t) => t.clone(),
         }
     }
@@ -373,6 +468,56 @@ mod tests {
         let s = FavoriteTarget::SavedSearch("kind:pdf".into());
         let (k, v) = s.to_db();
         assert_eq!(FavoriteTarget::from_db(k, &v), Some(s));
+    }
+
+    #[test]
+    fn a_saved_search_round_trips_through_its_stored_value() {
+        let search = SavedSearch::new(Path::new("/Users/x/Docs"), "  report size:>1mb ", true, false, "auto");
+        assert_eq!(search.query, "report size:>1mb");
+        let target = FavoriteTarget::SavedSearch(search.to_value());
+        let (kind, value) = target.to_db();
+        let read = FavoriteTarget::from_db(kind, &value).and_then(|t| t.saved_search());
+        assert_eq!(read, Some(search));
+    }
+
+    #[test]
+    fn a_saved_search_this_version_cannot_run_is_not_parsed() {
+        // The pre-JSON reserved shape: a bare query with no root.
+        assert_eq!(SavedSearch::parse("kind:pdf"), None);
+        // A newer format keeps its text but does not run here.
+        assert_eq!(
+            SavedSearch::parse(r#"{"v":99,"root":"/a","query":"x"}"#),
+            None
+        );
+        assert_eq!(SavedSearch::parse(r#"{"v":1,"root":"/a","query":"  "}"#), None);
+        assert_eq!(SavedSearch::parse(r#"{"v":1,"root":"a/b","query":"x"}"#), None);
+        // Options a later version adds default instead of failing the read.
+        let minimal = SavedSearch::parse(r#"{"v":1,"root":"/a","query":"x"}"#).unwrap();
+        assert!(!minimal.match_path && !minimal.include_hidden);
+        assert_eq!(minimal.engine, "");
+    }
+
+    #[test]
+    fn the_same_search_under_another_engine_is_still_the_same_search() {
+        let a = SavedSearch::new(Path::new("/a"), "x", false, false, "auto");
+        let b = SavedSearch::new(Path::new("/a"), "x", false, false, "walker");
+        assert!(a.same_search(&b));
+        assert!(!a.same_search(&a.with_root(Path::new("/b"))));
+    }
+
+    #[test]
+    fn a_saved_search_without_a_name_is_labelled_by_its_query() {
+        let search = SavedSearch::new(Path::new("/a"), "invoice", false, false, "auto");
+        let fav = Favorite {
+            id: FavoriteId::new(),
+            kind: FavoriteKind::SavedSearch,
+            target: FavoriteTarget::SavedSearch(search.to_value()),
+            display_name: None,
+            custom_icon: None,
+            sort_index: 0.0,
+            date_added: 0,
+        };
+        assert_eq!(fav.effective_label(), "invoice");
     }
 
     #[test]

@@ -65,6 +65,7 @@ pub(crate) use loading::FULL_DISK_ACCESS_SETTINGS_URL;
 mod lock_info;
 mod path;
 pub(crate) mod render;
+mod saved_search;
 mod search;
 mod selection;
 mod split;
@@ -932,6 +933,11 @@ pub struct Shell {
     /// `on_toggle_favorite_for_target`. Fallback chain when unset:
     /// file-list selection → active tab `current_dir`.
     pub favorites_context_path: Option<PathBuf>,
+    /// The favorite a row-level context menu was opened on, for rows that
+    /// have no path to be found by (a saved search). Set by the menu
+    /// builder together with clearing `favorites_context_path`, and the
+    /// other way round, so the two never disagree.
+    pub favorites_context_id: Option<ferail_core::favorites::FavoriteId>,
     /// True while a breadcrumb crumb's right-click context menu is open,
     /// so the crumb's hover tooltip (the full path) is suppressed and
     /// doesn't collide with the menu. gpui-component's `context_menu`
@@ -2303,6 +2309,7 @@ impl Shell {
             last_user_input: std::time::Instant::now(),
             tree_spring: None,
             favorites_context_path: None,
+            favorites_context_id: None,
             breadcrumb_menu_open: false,
             breadcrumb_children: HashMap::new(),
             task_panel_open: false,
@@ -3460,6 +3467,12 @@ impl Shell {
         {
             let tab_id = self.active_tab().id;
             self.restart_flat_view(tab_id, Some(window.window_handle()), cx);
+            return;
+        }
+        // Search results are the answer to a question, not a directory:
+        // refreshing them asks it again.
+        let tab_id = self.active_tab().id;
+        if self.rerun_search(tab_id, Some(window.window_handle()), cx) {
             return;
         }
         let path = self.active_tab().current_dir.clone();
@@ -7284,6 +7297,10 @@ impl Shell {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<ferail_core::favorites::FavoriteId> {
+        if let Some(id) = self.favorites_context_id.take() {
+            self.favorites_context_path = None;
+            return Some(id);
+        }
         let path = self.favorites_context_path.take()?;
         self.process.favorites().read(cx).id_for_path(&path)
     }
@@ -7398,11 +7415,18 @@ impl Shell {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.process.favorites().update(cx, |f, cx| {
-                    f.repoint(
-                        id,
-                        ferail_core::favorites::FavoriteTarget::Path(canonical),
-                        cx,
-                    );
+                    // A saved search keeps its question and moves to the
+                    // chosen folder; anything else becomes that folder.
+                    let target = match f
+                        .entry_by_id(id)
+                        .and_then(|favorite| favorite.target.saved_search())
+                    {
+                        Some(search) => ferail_core::favorites::FavoriteTarget::SavedSearch(
+                            search.with_root(&canonical).to_value(),
+                        ),
+                        None => ferail_core::favorites::FavoriteTarget::Path(canonical),
+                    };
+                    f.repoint(id, target, cx);
                 });
             });
         })
@@ -7563,8 +7587,16 @@ impl Shell {
         let Some(fav) = self.process.favorites().read(cx).entry_by_id(id).cloned() else {
             return;
         };
-        let ferail_core::favorites::FavoriteTarget::Path(path) = fav.target else {
-            return;
+        let path = match fav.target {
+            ferail_core::favorites::FavoriteTarget::Path(path) => path,
+            ferail_core::favorites::FavoriteTarget::SavedSearch(_) => {
+                self.open_saved_search(id, false, window, cx);
+                return;
+            }
+            ferail_core::favorites::FavoriteTarget::Tag(tag) => {
+                self.navigate_from_tag_favorite(tag, window, cx);
+                return;
+            }
         };
         match self.process.favorites().read(cx).state_for(id) {
             FavoriteState::Available => self.navigate_from_favorite(path, cx),

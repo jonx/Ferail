@@ -76,7 +76,12 @@ look more interesting.
   `--select-rows a,b,c` (first = anchor, last = lead), `--sort <col[-desc]>`,
   `--view grid|list`.
 - **Search & dupes**: `--filter <text>`, `--search`, `--search-subtree <needle>`,
-  `--find-duplicates`, `--dupe-panel`, `--similar-images`.
+  `--save-search <name>` (saves that search as a favorite),
+  `--open-saved-search <name>` (opens a saved search as a click on its sidebar
+  row does), `--find-duplicates`, `--dupe-panel`, `--similar-images`.
+  `FERAIL_SEARCH_REFRESH_MS=<n>` shortens a saved search's refresh floor, poll
+  and quiet time to `n` ms, so a run that waits with `--keys "pause …"` can
+  capture a background refresh.
 - **Live input simulation**: `--breadcrumb <text>` (enters Cmd+L edit mode and
   *types* through the completion provider), `--keys "<gpui keystrokes>"`
   (dispatched through the real window key path; `pause` token waits out async UI

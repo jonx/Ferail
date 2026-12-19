@@ -594,6 +594,12 @@ const CATALOGUE: &[CommandSpec] = &[
         shortcuts: &[],
     },
     CommandSpec {
+        id: CommandId("view.save_search"),
+        title: msgid!("Save Search…"),
+        category: Category::View,
+        shortcuts: &[],
+    },
+    CommandSpec {
         id: CommandId("disk_usage.open_in_window"),
         title: msgid!("Open Disk Usage in Window"),
         category: Category::View,

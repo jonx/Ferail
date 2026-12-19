@@ -20,6 +20,7 @@ use std::time::Instant;
 
 use ferail_core::{EnumerationError, FileEntry, NodeId};
 
+use crate::directory_reader::WalkPriority;
 use crate::disk_usage_scanner::{icloud_root, is_icloud_path_with_root, is_mac_package};
 use crate::{map_io_error, NativeFs};
 
@@ -91,6 +92,34 @@ impl NativeFs {
         cancel: &AtomicBool,
         descend_packages: bool,
         on_batch: impl FnMut(Vec<SearchHit>),
+        on_progress: impl FnMut(SearchStats),
+    ) -> Option<EnumerationError> {
+        self.search_subtree_at(
+            root,
+            query,
+            batch_size,
+            cancel,
+            descend_packages,
+            WalkPriority::User,
+            on_batch,
+            on_progress,
+        )
+    }
+
+    /// [`Self::search_subtree`] with an explicit [`WalkPriority`]. A
+    /// [`WalkPriority::Background`] search is one nobody is waiting on
+    /// (a saved search refreshing itself): at most two readers, both
+    /// below interactive work.
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_subtree_at(
+        &self,
+        root: &Path,
+        query: &SearchQuery,
+        batch_size: usize,
+        cancel: &AtomicBool,
+        descend_packages: bool,
+        priority: WalkPriority,
+        on_batch: impl FnMut(Vec<SearchHit>),
         mut on_progress: impl FnMut(SearchStats),
     ) -> Option<EnumerationError> {
         let needle = query.needle.to_lowercase();
@@ -111,6 +140,7 @@ impl NativeFs {
             descend_packages,
             query.include_hidden,
             None,
+            priority,
             on_batch,
             on_progress,
         )
@@ -141,6 +171,7 @@ impl NativeFs {
             descend_packages,
             include_hidden,
             Some((id_base, include_directories)),
+            WalkPriority::User,
             on_batch,
             on_progress,
         )
@@ -156,6 +187,7 @@ impl NativeFs {
         descend_packages: bool,
         include_hidden: bool,
         local_identity: Option<(u64, bool)>,
+        priority: WalkPriority,
         mut on_batch: impl FnMut(Vec<SearchHit>),
         mut on_progress: impl FnMut(SearchStats),
     ) -> Option<EnumerationError> {
@@ -174,10 +206,17 @@ impl NativeFs {
         let mut buffer: Vec<SearchHit> = Vec::with_capacity(batch_size);
         let mut stats = SearchStats::default();
         let mut last_progress = Instant::now();
-        let workers = crate::directory_reader::recommended_recursive_workers(&canonical_root);
+        let workers = match priority {
+            WalkPriority::User => {
+                crate::directory_reader::recommended_recursive_workers(&canonical_root)
+            }
+            WalkPriority::Background => {
+                crate::directory_reader::background_recursive_workers(&canonical_root)
+            }
+        };
         let icloud_root = icloud_root();
 
-        crate::directory_reader::walk(canonical_root.clone(), cancel, workers, |event| {
+        crate::directory_reader::walk_at(canonical_root.clone(), cancel, workers, priority, |event| {
             use crate::directory_reader::DirectoryWalkEvent;
             let DirectoryWalkEvent::Batch(_directory, entries) = event else {
                 if matches!(event, DirectoryWalkEvent::Started(_)) {
@@ -358,6 +397,34 @@ mod tests {
         );
         hits.sort();
         hits
+    }
+
+    #[test]
+    fn a_background_search_finds_what_a_foreground_one_does() {
+        let tmp = fixture();
+        let query = SearchQuery {
+            needle: "txt".into(),
+            match_path: false,
+            include_hidden: true,
+            expr: None,
+        };
+        let fs = NativeFs::new();
+        let cancel = AtomicBool::new(false);
+        let mut hits: Vec<String> = Vec::new();
+        let error = fs.search_subtree_at(
+            tmp.path(),
+            &query,
+            8,
+            &cancel,
+            false,
+            WalkPriority::Background,
+            |batch| hits.extend(batch.into_iter().map(|h| h.entry.name.to_string())),
+            |_| {},
+        );
+        hits.sort();
+        assert!(error.is_none());
+        assert_eq!(hits, run(tmp.path(), query));
+        assert_eq!(hits, vec!["readme.txt", "report.txt", "secret.txt"]);
     }
 
     #[test]

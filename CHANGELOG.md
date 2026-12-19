@@ -8,6 +8,39 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Saved searches: keep a search in the sidebar, and it keeps itself up to
+  date.** Run a search, then press the bookmark button beside *Close
+  results* (or **Save Search…** in the View menu and the command palette)
+  and give it a name. It joins your Favorites with a magnifier icon. A click
+  runs it again in the folder it was saved in, with the options it had then;
+  Cmd-click opens it in a new tab. The tab, the sidebar row and the results
+  header all show the magnifier and the name, so a saved search is never
+  mistaken for a folder. Only the question is stored, never the results.
+  While the search is in front, Ferail checks it again in the background and
+  the header says how fresh the list is (*Updated just now*, *Updated 3 min
+  ago*). The check is built to stay out of the way: it waits until you have
+  left the window alone for a moment, reads at low priority, rests twenty
+  times as long as the check took (never less than 30 seconds), spaces the
+  checks out further while nothing changes and you are away, and touches
+  the list only when a file appeared, left or changed, keeping your sort,
+  scroll position and selection. Tabs in the background wait. A list of more
+  than 200.000 results is not checked by itself: its header says *Refresh to
+  update*. If the folder a saved search looks in is gone, its row dims and
+  offers to pick the new folder.
+
+- **A search no longer comes back empty in a folder Spotlight does not
+  cover.** Spotlight skips temporary folders, folders on its Privacy list,
+  `.noindex` trees and volumes without an index, and answers "nothing" there
+  however many files match. Ferail took that answer as final. An empty
+  Spotlight answer is now confirmed by reading the folder itself, at low
+  priority where the volume is indexed, so a search that really matches
+  nothing stays cheap. Still not covered: when Spotlight finds some files but
+  misses others in a skipped subfolder, only the built-in engine (Settings →
+  Search & Duplicates) sees them all.
+
+- **Refresh on search results runs the search again.** It used to load the
+  folder underneath while the header still announced a search.
+
 - **Disk Usage: navigate into a folder and back.** Any folder can become
   the base of the map: double-click it, or select it and press Enter or the
   new toolbar button. The header shows the path from the scanned folder

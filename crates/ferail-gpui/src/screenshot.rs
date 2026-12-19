@@ -98,6 +98,11 @@ pub struct Args {
     /// for this needle (docs/features/SEARCH.md), streaming results into
     /// the list. Verifies the search-results tab headlessly.
     pub search_subtree: Option<String>,
+    /// Save the `--search-subtree` search as a favorite under this name.
+    pub save_search: Option<String>,
+    /// Open the saved-search favorite with this name, as a click on its
+    /// sidebar row does.
+    pub open_saved_search: Option<String>,
     /// Launch a duplicate-finder scan of the active tab's directory
     /// (docs/features/DUPLICATES.md). Verifies the duplicates tab.
     pub find_duplicates: bool,
@@ -408,6 +413,8 @@ pub fn parse_args() -> Args {
             "--filter" => args.filter = iter.next(),
             "--search" => args.search = true,
             "--search-subtree" => args.search_subtree = iter.next(),
+            "--save-search" => args.save_search = iter.next(),
+            "--open-saved-search" => args.open_saved_search = iter.next(),
             "--find-duplicates" => args.find_duplicates = true,
             "--dupe-panel" => {
                 args.find_duplicates = true;
@@ -608,6 +615,8 @@ OPTIONS
                            the previous scan of the same root; needs --du-db).
   --du-dupes               Show the duplicates overlay, largest group selected.
   --du-zoom <a/b/..>       Zoom through these folders once the scan is done.
+  --save-search <name>     Save the --search-subtree search as a favorite.
+  --open-saved-search <name>  Open the saved search with this name.
   --du-db <file>           Metadata DB for the Disk Usage scan history.
   --settings <page>        Open Settings instead of Shell.
                            appearance / files / layout / about.
@@ -1297,6 +1306,8 @@ struct ShellArgs {
     filter: Option<String>,
     search: bool,
     search_subtree: Option<String>,
+    save_search: Option<String>,
+    open_saved_search: Option<String>,
     find_duplicates: bool,
     dupe_panel: bool,
     similar_images: bool,
@@ -1358,6 +1369,8 @@ impl From<&Args> for ShellArgs {
             filter: a.filter.clone(),
             search: a.search,
             search_subtree: a.search_subtree.clone(),
+            save_search: a.save_search.clone(),
+            open_saved_search: a.open_saved_search.clone(),
             find_duplicates: a.find_duplicates,
             dupe_panel: a.dupe_panel,
             similar_images: a.similar_images,
@@ -1532,6 +1545,63 @@ impl ShellArgs {
                     s.start_subtree_search(tab_id, needle.clone(), None, cx);
                 });
             });
+        }
+        if let Some(name) = self.save_search.clone() {
+            // Favorites hydrate from the metadata DB a moment after the
+            // window opens and replace what is in memory: save after.
+            let shell = shell.clone();
+            cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(600))
+                    .await;
+                shell.update(cx, |s, cx| {
+                    let tab_id = s.active_tab().id;
+                    if s.save_search_in_tab(tab_id, name, None, cx).is_none() {
+                        crate::log_warn!(90, "--save-search: the tab shows no search to save");
+                    }
+                });
+            })
+            .detach();
+        }
+        if let Some(name) = self.open_saved_search.clone() {
+            // Favorites hydrate from the metadata DB a moment after the
+            // window opens: look for the row until it is there.
+            let shell = shell.clone();
+            let handle = *handle;
+            cx.spawn(async move |cx| {
+                for _ in 0..50 {
+                    let opened = cx.update_window(handle.into(), |_, window, cx| {
+                        shell.update(cx, |s, cx| {
+                            let id = s
+                                .process
+                                .favorites()
+                                .read(cx)
+                                .entries()
+                                .iter()
+                                .find(|f| {
+                                    f.target.saved_search().is_some()
+                                        && f.effective_label() == name
+                                })
+                                .map(|f| f.id);
+                            match id {
+                                Some(id) => {
+                                    s.open_saved_search(id, false, window, cx);
+                                    true
+                                }
+                                None => false,
+                            }
+                        })
+                    });
+                    if !matches!(opened, Ok(false)) {
+                        return;
+                    }
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(100))
+                        .await;
+                }
+                crate::log_warn!(90, "--open-saved-search: no saved search named {name}");
+            })
+            .detach();
         }
         if self.filter_help {
             // Same entry point as the (?) button beside the filter field.

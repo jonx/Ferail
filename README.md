@@ -148,8 +148,8 @@ desktop, with the power tools first-class instead of bolted on.
   full native parity on Windows and Linux (clipboard, trash, thumbnails, "open
   with", native video), reusing OS plumbing where it's good and building in the
   rest.
-- **Deeper content intelligence.** File-level frecency feeding search ranking,
-  smart folders / saved searches that re-run live, and richer magic/metadata.
+- **Deeper content intelligence.** File-level frecency feeding search ranking
+  and richer magic/metadata.
 - **Sharper everyday flow.** Clipboard history with a paste picker, command-
   palette navigation polish, and a unified selection/hover design language.
 
@@ -189,7 +189,7 @@ The ❌ rows are real gaps, not modesty.
 | **Chroma-keyed transparent video windows** | ✅ stack keyed videos over the desktop | ❌ | ❌ | ❌ |
 | **Built-in text and image editing** | ✅ editor + redact/annotate | ⚠️ Quick Look markup | ❌ | ⚠️ opens another app |
 | **Capture-safe screenshot mode** | ✅ Private Mode | ❌ | ❌ | ❌ |
-| **Global / indexed search** | ⚠️ Spotlight-backed, single query box | ✅ rich | ✅ indexed | ✅ Tracker / Baloo |
+| **Global / indexed search** | ⚠️ Spotlight-backed, single query box, saved searches that keep themselves current | ✅ rich | ✅ indexed | ✅ Tracker / Baloo |
 | **Localization** | ⚠️ five bundled, ✅ **any other added by the user** in minutes, no code or API key | ✅ dozens, ❌ not user-extensible | ✅ dozens, ❌ not user-extensible | ✅ dozens, ⚠️ upstream `.po` only |
 | **Accessibility / maturity** | ❌ young, single-dev | ✅ decades | ✅ decades | ✅ mature |
 

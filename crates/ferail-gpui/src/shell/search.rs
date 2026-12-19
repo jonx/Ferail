@@ -9,6 +9,7 @@
 //! chosen per the user's [`SearchConfig`].
 
 use crate::overlay::OverlayWindowExt as _;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{
@@ -17,14 +18,15 @@ use std::sync::{
 };
 
 use ferail_core::filter_expr::FilterExpr;
-use ferail_core::{EnumerationError, FileEntry};
-use ferail_fs_native::{DEFAULT_SEARCH_BATCH, NativeFs};
+use ferail_core::{EnumerationError, FileEntry, NodeId};
+use ferail_fs_native::{DEFAULT_SEARCH_BATCH, NativeFs, WalkPriority};
 use gpui::{AnyWindowHandle, Context};
 use std::path::Path;
 
 use super::Shell;
 use super::loading::LoadBatch;
-use super::tab::{TabId, ToolResultSurface};
+use super::saved_search::ResultFingerprint;
+use super::tab::{SavedSearchLink, TabId, ToolResultSurface};
 use crate::feature_settings::{SearchConfig, SearchEnginePref};
 use crate::tasks::TaskKind;
 
@@ -43,9 +45,173 @@ pub(super) enum SearchMsg {
     Batch(LoadBatch),
     /// Drop every row delivered so far: an index engine failed after
     /// partial results and another engine is starting over.
-    #[cfg_attr(not(windows), allow(dead_code))]
     Reset,
+    /// What the worker delivered in all, sent once before `Done`.
+    Fingerprint(ResultFingerprint),
     Done(Option<EnumerationError>),
+}
+
+/// Where a search worker delivers what it finds: streamed to the tab as
+/// it arrives (a search the user launched), or collected whole and handed
+/// over at the end (a saved search refreshing itself, which must leave
+/// the listing alone unless something changed). Either way it keeps a
+/// running [`ResultFingerprint`] of everything delivered.
+///
+/// Used on the worker thread only: every engine calls back on the thread
+/// that started it.
+pub(super) struct SearchSink {
+    out: SinkOut,
+    fingerprint: Cell<ResultFingerprint>,
+    engine: Cell<Option<&'static str>>,
+    priority: WalkPriority,
+}
+
+enum SinkOut {
+    Stream(async_channel::Sender<SearchMsg>),
+    Stage {
+        rows: RefCell<LoadBatch>,
+        /// Rows past which the pass gives up: see
+        /// [`super::saved_search::REFRESH_MAX_ROWS`].
+        limit: usize,
+        overflowed: Cell<bool>,
+    },
+}
+
+/// What a staged pass collected.
+pub(super) struct StagedSearch {
+    pub rows: LoadBatch,
+    pub fingerprint: ResultFingerprint,
+    pub engine: Option<&'static str>,
+    /// The pass stopped at the row limit: `rows` is not the whole answer.
+    pub overflowed: bool,
+}
+
+impl SearchSink {
+    /// Deliver to the tab as results arrive, at full speed.
+    pub(super) fn stream(tx: async_channel::Sender<SearchMsg>) -> Self {
+        Self {
+            out: SinkOut::Stream(tx),
+            fingerprint: Cell::default(),
+            engine: Cell::new(None),
+            priority: WalkPriority::User,
+        }
+    }
+
+    /// Collect up to `limit` rows, reading below interactive work.
+    pub(super) fn stage(limit: usize) -> Self {
+        Self {
+            out: SinkOut::Stage {
+                rows: RefCell::new(LoadBatch {
+                    entries: Vec::new(),
+                    paths: HashMap::new(),
+                }),
+                limit,
+                overflowed: Cell::new(false),
+            },
+            fingerprint: Cell::default(),
+            engine: Cell::new(None),
+            priority: WalkPriority::Background,
+        }
+    }
+
+    fn engine(&self, label: &'static str) {
+        self.engine.set(Some(label));
+        if let SinkOut::Stream(tx) = &self.out {
+            let _ = tx.send_blocking(SearchMsg::Engine(label));
+        }
+    }
+
+    /// Forget everything delivered so far: an engine failed part-way and
+    /// another starts over.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn reset(&self) {
+        self.fingerprint.set(ResultFingerprint::default());
+        match &self.out {
+            SinkOut::Stream(tx) => {
+                let _ = tx.send_blocking(SearchMsg::Reset);
+            }
+            SinkOut::Stage { rows, .. } => {
+                let mut rows = rows.borrow_mut();
+                rows.entries.clear();
+                rows.paths.clear();
+            }
+        }
+    }
+
+    /// Deliver one batch. Sets `cancel` when nobody can take it any more:
+    /// the tab moved on, or a staged pass passed its row limit.
+    fn batch(
+        &self,
+        entries: Vec<FileEntry>,
+        paths: HashMap<NodeId, PathBuf>,
+        cancel: &AtomicBool,
+    ) {
+        if entries.is_empty() {
+            return;
+        }
+        let mut fingerprint = self.fingerprint.get();
+        for entry in &entries {
+            if let Some(path) = paths.get(&entry.id) {
+                fingerprint.add(path, entry.size, entry.mtime_unix);
+            }
+        }
+        self.fingerprint.set(fingerprint);
+        match &self.out {
+            SinkOut::Stream(tx) => {
+                if tx
+                    .send_blocking(SearchMsg::Batch(LoadBatch { entries, paths }))
+                    .is_err()
+                {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            }
+            SinkOut::Stage {
+                rows,
+                limit,
+                overflowed,
+            } => {
+                let mut rows = rows.borrow_mut();
+                rows.append(LoadBatch { entries, paths });
+                if rows.entries.len() > *limit {
+                    overflowed.set(true);
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    /// End a streamed pass: the fingerprint of what was sent, then `Done`.
+    pub(super) fn finish_stream(self, error: Option<EnumerationError>) {
+        if let SinkOut::Stream(tx) = &self.out {
+            let _ = tx.send_blocking(SearchMsg::Fingerprint(self.fingerprint.get()));
+            let _ = tx.send_blocking(SearchMsg::Done(error));
+        }
+    }
+
+    /// End a staged pass and take what it collected.
+    pub(super) fn into_staged(self) -> StagedSearch {
+        let fingerprint = self.fingerprint.get();
+        let engine = self.engine.get();
+        match self.out {
+            SinkOut::Stage {
+                rows, overflowed, ..
+            } => StagedSearch {
+                rows: rows.into_inner(),
+                fingerprint,
+                engine,
+                overflowed: overflowed.get(),
+            },
+            SinkOut::Stream(_) => StagedSearch {
+                rows: LoadBatch {
+                    entries: Vec::new(),
+                    paths: HashMap::new(),
+                },
+                fingerprint,
+                engine,
+                overflowed: false,
+            },
+        }
+    }
 }
 
 const SEARCH_CHANNEL_BATCHES: usize = 64;
@@ -58,6 +224,7 @@ struct SearchUiUpdate {
     /// Clear the listing before applying `batch`.
     reset: bool,
     batch: Option<LoadBatch>,
+    fingerprint: Option<ResultFingerprint>,
     done: Option<Option<EnumerationError>>,
 }
 
@@ -77,6 +244,7 @@ impl SearchUiUpdate {
                 self.reset = true;
                 self.batch = None;
             }
+            SearchMsg::Fingerprint(fingerprint) => self.fingerprint = Some(fingerprint),
             SearchMsg::Done(error) => self.done = Some(error),
         }
     }
@@ -222,48 +390,46 @@ fn resolve_spotlight(_engine: SearchEnginePref) -> bool {
     false
 }
 
-/// Worker body. Runs on the background executor; streams `SearchMsg`s
-/// back over `tx`. Resolves Spotlight-vs-walker HERE, not at launch:
-/// `resolve_spotlight` shells out to probe `mdfind` (a synchronous
-/// process spawn+wait), which must never run on the UI thread.
+/// Worker body. Runs on a worker thread and delivers into `sink`.
+/// Resolves Spotlight-vs-walker HERE, not at launch: `resolve_spotlight`
+/// shells out to probe `mdfind` (a synchronous process spawn+wait), which
+/// must never run on the UI thread.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_search_load(
-    fs: Arc<NativeFs>,
-    config: SearchConfig,
-    root: PathBuf,
-    needle: String,
-    tag: Option<String>,
-    cancel: Arc<AtomicBool>,
-    tx: async_channel::Sender<SearchMsg>,
-) {
+    fs: &NativeFs,
+    config: &SearchConfig,
+    root: &Path,
+    needle: &str,
+    tag: Option<&str>,
+    cancel: &AtomicBool,
+    sink: &SearchSink,
+) -> Option<EnumerationError> {
     // Structured filter tokens (size:, mod:, locked:, …) work in
     // subtree search too: text terms drive the engine's name/content
     // match, metadata terms test each hit's built row.
     let expr = FilterExpr::parse(needle.trim(), super::loading::filter_date_ctx());
-    let error = if let Some(tag) = tag {
+    if let Some(tag) = tag {
         // Tag favorites (§9): a Spotlight `kMDItemUserTags` query. Finder
         // tags are a macOS concept, so there is no walker fallback: a
         // system without Spotlight simply returns no results.
-        let _ = tx.send_blocking(SearchMsg::Engine(ferail_core::msgid!("Tag")));
-        run_tag_search(&fs, &config, &root, &tag, &cancel, &tx)
+        sink.engine(ferail_core::msgid!("Tag"));
+        run_tag_search(fs, config, root, tag, cancel, sink)
     } else if resolve_spotlight(config.engine) && !expr.text_needle().is_empty() {
         // Spotlight needs a query string; a token-only filter
         // (`mod:week` alone) has none, so it walks instead.
-        let _ = tx.send_blocking(SearchMsg::Engine(ferail_core::msgid!("Spotlight")));
-        run_spotlight(&fs, &config, &root, &expr, &cancel, &tx)
+        sink.engine(ferail_core::msgid!("Spotlight"));
+        run_spotlight(fs, config, root, &expr, cancel, sink)
     } else {
         // Windows: a local NTFS volume answers from the elevated helper's
         // MFT index when one is available. `None` means "not handled":
         // the walker below starts from an empty listing.
         #[cfg(windows)]
-        if let Some(done) = run_ntfs_index(&fs, &config, &root, &expr, &cancel, &tx) {
-            let _ = tx.send_blocking(SearchMsg::Done(done));
-            return;
+        if let Some(done) = run_ntfs_index(fs, config, root, &expr, cancel, sink) {
+            return done;
         }
-        let _ = tx.send_blocking(SearchMsg::Engine(ferail_core::msgid!("Subtree")));
-        run_walker(&fs, &config, &root, expr.clone(), &cancel, &tx)
-    };
-    let _ = tx.send_blocking(SearchMsg::Done(error));
+        sink.engine(ferail_core::msgid!("Subtree"));
+        run_walker(fs, config, root, expr.clone(), cancel, sink.priority, sink)
+    }
 }
 
 /// Stream files carrying the Finder tag `tag`, rooted at `root`, via a
@@ -276,7 +442,7 @@ fn run_tag_search(
     root: &Path,
     tag: &str,
     cancel: &AtomicBool,
-    tx: &async_channel::Sender<SearchMsg>,
+    sink: &SearchSink,
 ) -> Option<EnumerationError> {
     use ferail_shell_mac::{SpotlightScope, spotlight_search};
     // Raw `mdfind` predicate (passed as the natural-language query, i.e.
@@ -303,13 +469,7 @@ fn run_tag_search(
                 paths.insert(entry.id, path);
                 entries.push(entry);
             }
-            if !entries.is_empty()
-                && tx
-                    .send_blocking(SearchMsg::Batch(LoadBatch { entries, paths }))
-                    .is_err()
-            {
-                cancel.store(true, Ordering::Relaxed);
-            }
+            sink.batch(entries, paths, cancel);
         },
     );
     // Spotlight unavailable ⇒ no tag results (tags need the index).
@@ -324,7 +484,7 @@ fn run_tag_search(
     _root: &Path,
     _tag: &str,
     _cancel: &AtomicBool,
-    _tx: &async_channel::Sender<SearchMsg>,
+    _sink: &SearchSink,
 ) -> Option<EnumerationError> {
     None
 }
@@ -353,7 +513,7 @@ fn run_ntfs_index(
     root: &Path,
     expr: &FilterExpr,
     cancel: &AtomicBool,
-    tx: &async_channel::Sender<SearchMsg>,
+    sink: &SearchSink,
 ) -> Option<Option<EnumerationError>> {
     use ferail_ntfs_win32::{
         ClientError, HelperLaunch, NtfsSearchEvent, NtfsSearchRequest, SessionWait,
@@ -386,9 +546,7 @@ fn run_ntfs_index(
     };
     let mut sent_rows = false;
     let result = run_ntfs_search(request, cancel, |event| match event {
-        NtfsSearchEvent::Ready => {
-            let _ = tx.send_blocking(SearchMsg::Engine(NTFS_INDEX_LABEL));
-        }
+        NtfsSearchEvent::Ready => sink.engine(NTFS_INDEX_LABEL),
         NtfsSearchEvent::Batch(rows) => {
             let mut entries = Vec::with_capacity(rows.len());
             let mut paths = HashMap::with_capacity(rows.len());
@@ -406,12 +564,7 @@ fn run_ntfs_index(
             }
             if !entries.is_empty() {
                 sent_rows = true;
-                if tx
-                    .send_blocking(SearchMsg::Batch(LoadBatch { entries, paths }))
-                    .is_err()
-                {
-                    cancel.store(true, Ordering::Relaxed);
-                }
+                sink.batch(entries, paths, cancel);
             }
         }
         NtfsSearchEvent::Progress(_) | NtfsSearchEvent::Complete(_) => {}
@@ -423,7 +576,7 @@ fn run_ntfs_index(
                 return Some(None);
             }
             if sent_rows {
-                let _ = tx.send_blocking(SearchMsg::Reset);
+                sink.reset();
             }
             None
         }
@@ -436,16 +589,18 @@ fn run_walker(
     root: &Path,
     expr: FilterExpr,
     cancel: &AtomicBool,
-    tx: &async_channel::Sender<SearchMsg>,
+    priority: WalkPriority,
+    sink: &SearchSink,
 ) -> Option<EnumerationError> {
     let mut query = config.query(String::new());
     query.expr = Some(expr);
-    fs.search_subtree(
+    fs.search_subtree_at(
         root,
         &query,
         DEFAULT_SEARCH_BATCH,
         cancel,
         false,
+        priority,
         |hits| {
             let mut entries = Vec::with_capacity(hits.len());
             let mut paths = HashMap::with_capacity(hits.len());
@@ -454,12 +609,7 @@ fn run_walker(
                 paths.insert(entry.id, hit.path);
                 entries.push(entry);
             }
-            if tx
-                .send_blocking(SearchMsg::Batch(LoadBatch { entries, paths }))
-                .is_err()
-            {
-                cancel.store(true, Ordering::Relaxed);
-            }
+            sink.batch(entries, paths, cancel);
         },
         |_| {},
     )
@@ -472,13 +622,15 @@ fn run_spotlight(
     root: &Path,
     expr: &FilterExpr,
     cancel: &AtomicBool,
-    tx: &async_channel::Sender<SearchMsg>,
+    sink: &SearchSink,
 ) -> Option<EnumerationError> {
     use ferail_shell_mac::{SpotlightScope, spotlight_search};
     // Spotlight gets the free-text part of the query; structured
     // tokens (size:, mod:, locked:, …) are applied here to each hit's
     // built row, so both engines enforce identical value semantics.
     let needle = expr.text_needle();
+    // Whether Spotlight named anything at all, before our own filters.
+    let mut answered = false;
     let res = spotlight_search(
         SpotlightScope::Subtree(root.to_path_buf()),
         &needle,
@@ -488,6 +640,7 @@ fn run_spotlight(
         DEFAULT_SEARCH_BATCH,
         cancel,
         |found| {
+            answered |= !found.is_empty();
             let mut entries = Vec::with_capacity(found.len());
             let mut paths = HashMap::with_capacity(found.len());
             for path in found {
@@ -505,19 +658,33 @@ fn run_spotlight(
                 paths.insert(entry.id, path);
                 entries.push(entry);
             }
-            if !entries.is_empty()
-                && tx
-                    .send_blocking(SearchMsg::Batch(LoadBatch { entries, paths }))
-                    .is_err()
-            {
-                cancel.store(true, Ordering::Relaxed);
-            }
+            sink.batch(entries, paths, cancel);
         },
     );
     // A spawn failure (Spotlight disabled) falls back to the walker so the
     // user still gets results.
     if res.is_err() {
-        return run_walker(fs, config, root, expr.clone(), cancel, tx);
+        sink.engine(ferail_core::msgid!("Subtree"));
+        return run_walker(fs, config, root, expr.clone(), cancel, sink.priority, sink);
+    }
+    // An index that names nothing has not shown there is nothing: the
+    // volume may keep no index (an exFAT stick), or the folder may sit
+    // outside it (a temporary folder, one on the Privacy list, a
+    // `.noindex` tree). The index buys speed, never the answer, so an
+    // empty one is confirmed by reading the disk. Where there is no
+    // index at all the walk is the search and runs like one; where there
+    // is, it is a check on a probably-true "nothing" and runs below
+    // interactive work, so a query that matches nothing stays cheap.
+    if !answered && !cancel.load(Ordering::Relaxed) {
+        let unindexed = ferail_fs_native::stat_info::mount_point_for(root)
+            .is_some_and(|volume| ferail_shell_mac::spotlight_indexing_disabled(&volume));
+        let priority = if unindexed {
+            sink.priority
+        } else {
+            WalkPriority::Background
+        };
+        sink.engine(ferail_core::msgid!("Subtree"));
+        return run_walker(fs, config, root, expr.clone(), cancel, priority, sink);
     }
     None
 }
@@ -529,9 +696,20 @@ fn run_spotlight(
     root: &Path,
     expr: &FilterExpr,
     cancel: &AtomicBool,
-    tx: &async_channel::Sender<SearchMsg>,
+    sink: &SearchSink,
 ) -> Option<EnumerationError> {
-    run_walker(fs, config, root, expr.clone(), cancel, tx)
+    run_walker(fs, config, root, expr.clone(), cancel, sink.priority, sink)
+}
+
+/// Everything one search launch needs. `config` is the launch's own:
+/// a saved search runs with the options it was saved with, any other
+/// with the global preferences of the moment.
+pub(super) struct SearchLaunch {
+    pub root: PathBuf,
+    pub needle: String,
+    pub tag: Option<String>,
+    pub config: SearchConfig,
+    pub saved: Option<SavedSearchLink>,
 }
 
 impl Shell {
@@ -823,7 +1001,44 @@ impl Shell {
             return;
         };
         let root = self.tabs[idx].current_dir.clone();
-        self.start_search_inner(tab_id, root, needle, None, notify_window, cx);
+        // `load()` reads the memoized in-memory AppState, no disk.
+        let launch = SearchLaunch {
+            root,
+            needle,
+            tag: None,
+            config: SearchConfig::load(),
+            saved: None,
+        };
+        self.start_search_inner(tab_id, launch, notify_window, cx);
+    }
+
+    /// Run the search a tab is showing once more, from scratch: the
+    /// Refresh command on a results listing. Same question, same options,
+    /// and a saved search stays the saved search.
+    pub fn rerun_search(
+        &mut self,
+        tab_id: TabId,
+        notify_window: Option<AnyWindowHandle>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(launch) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.id == tab_id)
+            .and_then(|tab| tab.tool_result.as_ref())
+            .and_then(|surface| surface.search_mode())
+            .map(|mode| SearchLaunch {
+                root: mode.root.clone(),
+                needle: mode.needle.clone(),
+                tag: mode.tag.clone(),
+                config: mode.config.clone(),
+                saved: mode.saved.clone(),
+            })
+        else {
+            return false;
+        };
+        self.start_search_inner(tab_id, launch, notify_window, cx);
+        true
     }
 
     /// Launch a Finder-tag search (a Tag favorite was clicked, §9),
@@ -840,30 +1055,39 @@ impl Shell {
         if tag.is_empty() {
             return;
         }
-        let root = ferail_fs_native::home_dir();
-        self.start_search_inner(tab_id, root, tag.clone(), Some(tag), notify_window, cx);
+        let launch = SearchLaunch {
+            root: ferail_fs_native::home_dir(),
+            needle: tag.clone(),
+            tag: Some(tag),
+            config: SearchConfig::load(),
+            saved: None,
+        };
+        self.start_search_inner(tab_id, launch, notify_window, cx);
     }
 
     /// Shared launch path for text (`tag = None`) and tag
     /// (`tag = Some`) searches: bump the tab generation, cancel in-flight
     /// workers, clear the listing, and stream results into the tab.
-    fn start_search_inner(
+    pub(super) fn start_search_inner(
         &mut self,
         tab_id: TabId,
-        root: PathBuf,
-        needle: String,
-        tag: Option<String>,
+        launch: SearchLaunch,
         notify_window: Option<AnyWindowHandle>,
         cx: &mut Context<Self>,
     ) {
         let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) else {
             return;
         };
-        // `load()` reads the memoized in-memory AppState, no disk. The
-        // engine itself resolves on the worker (probing for `mdfind`
+        let SearchLaunch {
+            root,
+            needle,
+            tag,
+            config,
+            saved,
+        } = launch;
+        // The engine itself resolves on the worker (probing for `mdfind`
         // spawns a process); this label is the optimistic guess shown
         // until the worker's `SearchMsg::Engine` confirms/corrects it.
-        let config = SearchConfig::load();
         let engine_label = if tag.is_some() {
             ferail_core::msgid!("Tag")
         } else if matches!(config.engine, SearchEnginePref::Walker) || !cfg!(target_os = "macos") {
@@ -899,6 +1123,9 @@ impl Shell {
             needle.clone(),
             root.clone(),
             engine_label,
+            config.clone(),
+            tag.clone(),
+            saved,
         ));
         let table = self.tabs[idx].table.clone();
         table.update(cx, |state, cx| {
@@ -922,7 +1149,17 @@ impl Shell {
         let (tx, rx) = async_channel::bounded(SEARCH_CHANNEL_BATCHES);
         cx.background_executor()
             .spawn(async move {
-                run_search_load(fs, config, root, needle, tag, cancel, tx);
+                let sink = SearchSink::stream(tx);
+                let error = run_search_load(
+                    &fs,
+                    &config,
+                    &root,
+                    &needle,
+                    tag.as_deref(),
+                    &cancel,
+                    &sink,
+                );
+                sink.finish_stream(error);
             })
             .detach();
 
@@ -969,13 +1206,21 @@ impl Shell {
                                 cx,
                             );
                         }
+                        // The fingerprint and `Done` are sent back to back
+                        // but may be drained in two ticks: keep the first
+                        // as it arrives, not only alongside the second.
+                        if let Some(fingerprint) = update.fingerprint {
+                            this.note_search_fingerprint(idx, fingerprint);
+                        }
                         if let Some(error) = update.done {
+                            this.search_pass_finished(idx);
                             this.apply_search_msg_in_tab(
                                 idx,
                                 SearchMsg::Done(error),
                                 notify_window,
                                 cx,
                             );
+                            this.start_saved_search_refresh(tab_id, generation, cx);
                         }
                         false
                     })
@@ -1001,7 +1246,7 @@ impl Shell {
         let visible = idx == self.active;
         match msg {
             // Applied by the drain loop before it calls here.
-            SearchMsg::Reset => {}
+            SearchMsg::Reset | SearchMsg::Fingerprint(_) => {}
             SearchMsg::Engine(label) => {
                 // Worker-resolved engine (it owns the mdfind probe).
                 // Corrects the optimistic label the launch path showed.

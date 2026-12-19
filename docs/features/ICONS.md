@@ -267,6 +267,7 @@ marks paths that resolve from `gpui-component-assets`; everything else is local.
 | Filter-syntax help, the (?) beside the filter field | `icons/circle-help.svg` | Same in-house `circle-help` as the format cue above. Deliberate share: both mean "explain this", and neither is a command glyph, the 1:1 command→icon rule is about commands. Revisit if the filter grows a chips UI. | render.rs `title_bar`, filter_help.rs |
 | Tool-result pop-out | `icons/maximize.svg` ↑ | Lucide | render.rs:2458 |
 | Tool-result close | `icons/close.svg` ↑ | Lucide | render.rs:2468 |
+| Save Search | `icons/bookmark-plus.svg` | **In-house** Lucide `bookmark-plus` (house style, stroke 1.75): "keep this". The spare pool's `star` is the favorited marker and its `save` is the editor's Save. | search results header, beside Tool-result close |
 | Task-panel dismiss | `icons/close.svg` ↑ | Lucide | task_panel.rs:101 |
 | Tab close | `icons/close.svg` ↑ | Lucide: shared "close" chrome glyph (replaced a literal `"x"` text char) | render.rs `tabstrip` |
 | Filter clear (✕ inside the filter field) | `IconName::Close` ↑ | Lucide: drawn by gpui-component's own `clear_button`, which `Input::cleanable(true)` turns on; we don't pass a glyph. Same "close" chrome family as the row above. | render.rs `title_bar` |
@@ -391,6 +392,10 @@ The **leading** icon of a Favorites row reflects the *target type* (fixed: see
 gaps #6): saved-search → `nav/search.svg`, tag → `nav/tag.svg`, plain path → its
 NSWorkspace folder bitmap, custom pick → the chosen glyph. The star is no longer
 the catch-all leading glyph.
+
+`nav/search.svg` marks an open saved search wherever it shows: the Favorites
+row, the tab chip and the results header pill. It is a place glyph, like a
+folder icon, not a command.
 
 ## Favorite icon picker
 

@@ -506,6 +506,32 @@ pub fn volume_fs_info(_path: &Path) -> (Option<String>, Option<String>, bool) {
     (None, None, false)
 }
 
+/// Where the volume containing `path` is mounted (`/Volumes/Stick`,
+/// `/System/Volumes/Data`). `None` off macOS or when `statfs` fails.
+/// Blocking: worker-thread only.
+#[cfg(target_os = "macos")]
+pub fn mount_point_for(path: &Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    ferail_core::path_guard::assert_off_ui_thread("mount_point_for");
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: zeroed `statfs` is valid input; on non-zero return we read
+    // nothing from it.
+    let mut sfs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c_path.as_ptr(), &mut sfs) } != 0 {
+        return None;
+    }
+    // SAFETY: the array is a NUL-terminated C string from the kernel.
+    let mounted_on = unsafe { std::ffi::CStr::from_ptr(sfs.f_mntonname.as_ptr()) };
+    let bytes = mounted_on.to_bytes();
+    (!bytes.is_empty()).then(|| std::ffi::OsString::from_vec(bytes.to_vec()).into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn mount_point_for(_path: &Path) -> Option<std::path::PathBuf> {
+    None
+}
+
 /// The local timezone's current offset from UTC in seconds (positive
 /// east), for local-midnight math in filter date predicates
 /// (`ferail_core::filter_expr::DateCtx`). DST-aware via `localtime_r`;

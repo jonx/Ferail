@@ -4086,6 +4086,34 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_named_prompt_with(
+            title,
+            placeholder,
+            initial,
+            validate_as_filename,
+            false,
+            on_commit,
+            window,
+            cx,
+        );
+    }
+
+    /// [`Self::open_named_prompt`] with a say over the untouched value.
+    /// A rename that changes nothing is a no-op, so the plain prompt
+    /// drops it; a prompt that proposes a name for something new sets
+    /// `accept_unchanged` so OK on the proposal commits it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_named_prompt_with(
+        &mut self,
+        title: impl Into<SharedString>,
+        placeholder: impl Into<SharedString>,
+        initial: String,
+        validate_as_filename: bool,
+        accept_unchanged: bool,
+        on_commit: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let title = title.into();
         let placeholder = placeholder.into();
         let original = initial.clone();
@@ -4105,7 +4133,7 @@ impl Shell {
             dialog.title(title).child(Input::new(&input).small()).on_ok(
                 move |_, window, cx: &mut App| {
                     let new_name = input.read(cx).value().trim().to_string();
-                    if new_name.is_empty() || new_name == original {
+                    if new_name.is_empty() || (new_name == original && !accept_unchanged) {
                         return true;
                     }
                     // Reject names the OS would refuse or silently rewrite,

@@ -255,7 +255,7 @@ Favorites can point at things that aren't always there: unmounted volumes, eject
 
 If Ferail supports saved searches and/or tags, they're favoritable, with these differences:
 
-- **Saved search favorite:** `target` is a stored query, not a path. Clicking runs the search and shows results. It is never `Missing` (a query is always valid) but may return zero results. Icon is a search/magnifier glyph.
+- **Saved search favorite:** `target` is a stored search (root folder, query and options), not a path. Clicking runs the search and shows results. It is `Missing` when its root folder is gone, and follows §8; Locate moves the search to the chosen folder. Icon is a search/magnifier glyph. Saving, opening and background refresh are specified in [SEARCH.md § Saved searches](SEARCH.md#saved-searches).
 - **Tag favorite:** `target` is a tag id. Clicking shows all files with that tag. Icon is the tag's color swatch. If the tag is deleted, the favorite becomes `Missing` and follows §8.
 - Both participate in ordering, renaming, the favorites index, and persistence exactly like folder favorites.
 - The "underline if also in favorites" rule (§5) applies to saved searches and tags too, anywhere they're listed elsewhere in the UI.

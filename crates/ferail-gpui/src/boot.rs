@@ -876,6 +876,10 @@ pub(crate) fn install_app_menus(cx: &mut App) {
         )
         .checked(crate::feature_settings::search_as_you_type()),
     );
+    view_items.push(MenuItem::action(
+        title("view.save_search", "Save Search…"),
+        crate::shell::SaveSearch,
+    ));
     view_items.push(MenuItem::separator());
     view_items.push(MenuItem::action(
         title("view.split_right", "Split Right"),

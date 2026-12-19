@@ -235,6 +235,39 @@ impl Shell {
         }
     }
 
+    /// The "Updated 3 min ago" label of a saved search's header, or
+    /// `None` when the active tab shows anything else or its first pass
+    /// is still streaming. Reads the clock and in-memory state only.
+    fn saved_search_freshness(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let mode = self.active_tab().tool_result.as_ref()?.search_mode()?;
+        self.live_saved_link(mode, cx)?;
+        let confirmed = mode.freshness.confirmed?;
+        let (text, hint) = if mode.freshness.too_large {
+            (
+                tr!("Refresh to update").to_string(),
+                tr!("Too many results to keep up to date automatically"),
+            )
+        } else {
+            (
+                super::saved_search::freshness_label(confirmed.elapsed()),
+                tr!("Checks for changes by itself while this tab is in front and you are not using the window"),
+            )
+        };
+        Some(
+            div()
+                .id("search-freshness")
+                .flex_shrink_0()
+                .px_1()
+                .text_scale_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(text)
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                })
+                .into_any_element(),
+        )
+    }
+
     fn active_tool_result_can_pop_out(&self) -> bool {
         matches!(
             self.active_tab()
@@ -321,6 +354,14 @@ impl Shell {
             self.fav_appear.clone(),
             self.fav_pulse.clone(),
             self.fav_removing.clone(),
+        )
+        .with_active_saved_search(
+            self.active_tab()
+                .tool_result
+                .as_ref()
+                .and_then(|surface| surface.search_mode())
+                .and_then(|mode| mode.saved.as_ref())
+                .map(|link| link.id),
         ))
     }
 
@@ -2362,7 +2403,19 @@ impl Shell {
             row = row.child(tab_drop_gap(idx, cx));
 
             let is_active = idx == active;
-            let label = crate::private_mode::present_label(&tab.label());
+            // A tab showing a saved search is named after it and carries
+            // its glyph: the folder name alone would read as the folder.
+            let saved_search = tab
+                .tool_result
+                .as_ref()
+                .and_then(|surface| surface.search_mode())
+                .and_then(|mode| self.live_saved_link(mode, cx));
+            let label = crate::private_mode::present_label(
+                &saved_search
+                    .as_ref()
+                    .map(|link| link.name.clone())
+                    .unwrap_or_else(|| tab.label()),
+            );
             let tab_id = tab.id;
             let drag_label: SharedString = label.clone().into();
             let theme = cx.theme();
@@ -2526,6 +2579,19 @@ impl Shell {
                         cx.notify();
                     }));
                 chip = chip.child(close);
+            }
+            if saved_search.is_some() {
+                chip = chip.child(
+                    svg()
+                        .path("icons/nav/search.svg")
+                        .icon_px(11.0)
+                        .flex_shrink_0()
+                        .text_color(if is_active {
+                            theme.foreground
+                        } else {
+                            theme.muted_foreground
+                        }),
+                );
             }
             chip = chip.child(div().truncate().max_w(px(160.0)).child(label));
             row = row.child(chip);
@@ -4147,9 +4213,27 @@ impl Shell {
         // summary, then "in" followed by the root breadcrumb. Makes it
         // unmistakable that the pane is a result surface, not a folder.
         if let Some(summary) = self.tool_result_breadcrumb_summary() {
+            // A saved search wears the sidebar's saved-search glyph and
+            // leads with its name, so the pane says which favorite it is.
+            let saved = self
+                .active_tab()
+                .tool_result
+                .as_ref()
+                .and_then(|surface| surface.search_mode())
+                .and_then(|mode| self.live_saved_link(mode, cx));
+            let summary = match &saved {
+                Some(link) if !summary.starts_with(&format!("{}  ", link.name)) => format!(
+                    "{}  \u{00B7}  {summary}",
+                    crate::private_mode::present_label(&link.name)
+                ),
+                _ => summary,
+            };
             row = row
                 .child(
-                    div()
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_1()
                         .px_2()
                         .py_0p5()
                         .rounded(cx.theme().radius)
@@ -4158,6 +4242,15 @@ impl Shell {
                         .border_color(cx.theme().border)
                         .text_scale_xs()
                         .text_color(cx.theme().foreground)
+                        .when(saved.is_some(), |pill| {
+                            pill.child(
+                                svg()
+                                    .path("icons/nav/search.svg")
+                                    .icon_px(11.0)
+                                    .flex_shrink_0()
+                                    .text_color(cx.theme().foreground),
+                            )
+                        })
                         .child(summary),
                 )
                 .child(
@@ -4461,6 +4554,21 @@ impl Shell {
                     })),
             );
         if self.active_tab().tool_result.is_some() {
+            // A saved search says how current it is; any other text
+            // search offers to become one.
+            if let Some(freshness) = self.saved_search_freshness(cx) {
+                row = row.child(freshness);
+            } else if self.active_search_can_be_saved(cx) {
+                row = row.child(
+                    Button::new("search-save")
+                        .small()
+                        .icon(gpui_component::Icon::empty().path("icons/bookmark-plus.svg"))
+                        .tooltip(tr!("Save Search"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.on_save_search(&SaveSearch, window, cx);
+                        })),
+                );
+            }
             if self.active_tool_result_can_pop_out() {
                 // One button, two surfaces: dispatch the action that matches
                 // whichever tool currently owns the pane.
@@ -5298,6 +5406,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_convert_archive))
             .on_action(cx.listener(Self::on_pop_out_archive))
             .on_action(cx.listener(Self::on_close_tool_result))
+            .on_action(cx.listener(Self::on_save_search))
             .on_action(cx.listener(Self::on_pop_out_disk_usage))
             .on_action(cx.listener(Self::on_find_duplicates))
             .on_action(cx.listener(Self::on_find_similar_images))

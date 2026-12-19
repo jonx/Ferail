@@ -237,7 +237,9 @@ dependency order, and the whole batch is one Cmd+Z away from undone.
 Recursive search of the current folder or the whole volume, streaming
 results into a live tab as they're found. Rides Spotlight when
 available, with a walker fallback that works anywhere (and is the
-Windows/Linux path today). ([search](features/SEARCH.md))
+Windows/Linux path today). Save a search to the sidebar and it runs
+again on a click, then keeps itself current while it is in front.
+([search](features/SEARCH.md))
 
 ## Flat View - every subfolder, one list
 

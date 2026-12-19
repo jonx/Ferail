@@ -161,6 +161,9 @@ actions!(
         /// directory browsing. Applies to Search, Duplicate Finder, and
         /// docked Disk Usage.
         CloseToolResult,
+        /// Pin the search the active tab shows as a saved-search
+        /// favorite, after asking for its name.
+        SaveSearch,
         /// Pop the active docked Disk Usage surface into a standalone
         /// window. No-op for other result types.
         PopOutDiskUsage,

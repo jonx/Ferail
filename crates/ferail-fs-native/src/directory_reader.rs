@@ -176,12 +176,13 @@ pub(crate) fn walk<C: DirectoryContext + Send + Sync>(
 
 /// How hard a walk may lean on the machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WalkPriority {
+pub enum WalkPriority {
     /// The user asked for this scan and is waiting on it.
     User,
-    /// Ambient work nobody asked for (the file list's folder sizes): its
-    /// reader threads run below everything interactive, so a walk over a
-    /// big tree never competes with the user's own work for the CPU.
+    /// Ambient work nobody asked for (the file list's folder sizes, a
+    /// saved search refreshing itself): its reader threads run below
+    /// everything interactive, so a walk over a big tree never competes
+    /// with the user's own work for the CPU.
     Background,
 }
 
@@ -376,7 +377,11 @@ fn context_path<C: DirectoryContext>(context: &C) -> &Path {
 /// user-initiated work and prefers the efficiency cores for. Linux: a
 /// positive nice value (per thread there). A failure changes nothing and
 /// is ignored: the walk is then merely as eager as before.
-fn lower_current_thread_priority() {
+///
+/// Public for a worker that owns its whole thread and runs only ambient
+/// work on it. Never call it on a pooled thread: the lowered priority
+/// would stick to whatever the pool runs there next.
+pub fn lower_current_thread_priority() {
     #[cfg(target_os = "macos")]
     // SAFETY: plain libpthread call on the current thread.
     unsafe {

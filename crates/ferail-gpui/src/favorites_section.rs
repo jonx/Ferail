@@ -103,6 +103,9 @@ pub struct FavoritesSection {
     /// the Shell entity from `SidebarItem::render` double-leases the entity
     /// when the compact strip renders items directly.
     active_path: PathBuf,
+    /// The saved search the active tab is showing, if any: its row is the
+    /// highlighted one, in place of the folder it searches.
+    active_saved_search: Option<FavoriteId>,
     /// Keyboard-focused favorite (§11.4): drives the focus ring.
     focused: Option<FavoriteId>,
     /// Focus handle the section tracks so `FAVORITES_CONTEXT` bindings
@@ -140,12 +143,19 @@ impl FavoritesSection {
             icons,
             icon_px,
             active_path,
+            active_saved_search: None,
             focused,
             focus_handle,
             appear,
             pulse,
             removing,
         }
+    }
+
+    /// Mark the saved search the active tab is showing.
+    pub fn with_active_saved_search(mut self, id: Option<FavoriteId>) -> Self {
+        self.active_saved_search = id;
+        self
     }
 }
 
@@ -397,6 +407,7 @@ impl SidebarItem for FavoritesSection {
                     &icons,
                     shell.clone(),
                     Some(active_path.as_path()),
+                    self.active_saved_search,
                     self.icon_px,
                     self.icon_only,
                     cx,
@@ -449,6 +460,7 @@ fn render_favorite_row(
     icons: &Rc<RefCell<IconCache>>,
     shell: WeakEntity<Shell>,
     active_path: Option<&std::path::Path>,
+    active_saved_search: Option<FavoriteId>,
     icon_px: f32,
     icon_only: bool,
     cx: &App,
@@ -467,8 +479,11 @@ fn render_favorite_row(
         FavoriteTarget::Path(p) => Some(p.clone()),
         _ => None,
     };
+    // A tab showing a saved search sits in the folder that search runs
+    // below, and it is the search that is open, not the folder.
     let is_active = match (&fav.target, active_path) {
-        (FavoriteTarget::Path(p), Some(a)) => p.as_path() == a,
+        (FavoriteTarget::SavedSearch(_), _) => active_saved_search == Some(fav.id),
+        (FavoriteTarget::Path(p), Some(a)) => active_saved_search.is_none() && p.as_path() == a,
         _ => false,
     };
 
@@ -682,8 +697,7 @@ fn render_favorite_row(
     }
 
     // Tag favorites (§9): clicking runs a Finder-tag search in the active
-    // tab; a small context menu offers removal. Other non-path targets
-    // (saved search, reserved) fall through to the inert early-return.
+    // tab; a small context menu offers removal.
     if let FavoriteTarget::Tag(tag_name) = &fav.target {
         let tag = tag_name.clone();
         let fav_id = fav.id;
@@ -710,6 +724,50 @@ fn render_favorite_row(
                     });
                 }
                 menu.menu(tr!("Remove from Favorites"), Box::new(DeleteFavorite))
+            })
+            .into_any_element(),
+            anim,
+            fav.id,
+            theme.primary,
+        );
+    }
+
+    // Saved searches: clicking runs the search in the active tab, Cmd-click
+    // beside it in a new one. The row is managed by id, since it has no
+    // path of its own for the path-keyed favorite actions to find.
+    if let FavoriteTarget::SavedSearch(_) = &fav.target {
+        let fav_id = fav.id;
+        let shell_for_search = shell.clone();
+        let shell_for_searchmenu = shell.clone();
+        row = row.on_click(move |event, window, cx| {
+            if let Some(s) = shell_for_search.upgrade() {
+                let new_tab = event.modifiers().platform;
+                s.update(cx, |shell, cx| {
+                    shell.focused_favorite = Some(fav_id);
+                    window.focus(&shell.favorites_focus, cx);
+                    shell.open_saved_search(fav_id, new_tab, window, cx);
+                });
+            }
+        });
+        return apply_row_anim(
+            row.fitted_context_menu(move |menu, _window, cx| {
+                use crate::shell::{
+                    DeleteFavorite, LocateFavorite, OpenFavoriteIconPicker, RenameFavorite,
+                    ResetFavoriteIcon,
+                };
+                if let Some(s) = shell_for_searchmenu.upgrade() {
+                    s.update(cx, |shell, _| {
+                        shell.focused_favorite = Some(fav_id);
+                        shell.favorites_context_id = Some(fav_id);
+                        shell.favorites_context_path = None;
+                    });
+                }
+                menu.menu(tr!("Rename\u{2026}"), Box::new(RenameFavorite))
+                    .menu(tr!("Change Icon\u{2026}"), Box::new(OpenFavoriteIconPicker))
+                    .menu(tr!("Reset Icon"), Box::new(ResetFavoriteIcon))
+                    .menu(tr!("Change Folder\u{2026}"), Box::new(LocateFavorite))
+                    .separator()
+                    .menu(tr!("Remove from Favorites"), Box::new(DeleteFavorite))
             })
             .into_any_element(),
             anim,
@@ -773,6 +831,7 @@ fn render_favorite_row(
                 s.update(cx, |shell, _| {
                     shell.context_target = Some(path_for_menu.clone());
                     shell.favorites_context_path = Some(path_for_menu.clone());
+                    shell.favorites_context_id = None;
                 });
             }
             // §7 "Change Icon…" opens the Lucide icon-picker window

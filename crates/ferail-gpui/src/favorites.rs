@@ -157,10 +157,18 @@ impl Favorites {
     /// events. Touches the filesystem (`.exists()`) so it must not
     /// run synchronously on the render path.
     fn refresh_state(&self, cx: &mut Context<Self>) {
+        // A saved search is available while the folder it searches is.
         let probes: Vec<(FavoriteId, PathBuf, FavoriteKind)> = self
             .entries
             .iter()
-            .filter_map(|f| f.target.as_path().map(|p| (f.id, p.to_path_buf(), f.kind)))
+            .filter_map(|f| {
+                let path = match &f.target {
+                    FavoriteTarget::Path(p) => p.clone(),
+                    FavoriteTarget::SavedSearch(_) => f.target.saved_search()?.root_path(),
+                    FavoriteTarget::Tag(_) => return None,
+                };
+                Some((f.id, path, f.kind))
+            })
             .collect();
         if probes.is_empty() {
             return;
@@ -291,6 +299,62 @@ impl Favorites {
         cx.emit(FavoritesEvent::Added { id, index });
         cx.notify();
         AddOutcome::Added(id)
+    }
+
+    /// Pin a saved search under `name`. Dedup-aware like
+    /// [`Self::add_path`]: the same question below the same folder with
+    /// the same options is one favorite, whatever it is called, so saving
+    /// it twice pulses the existing row instead of adding a twin.
+    pub fn add_saved_search(
+        &mut self,
+        search: &ferail_core::favorites::SavedSearch,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> AddOutcome {
+        if let Some(existing) = self.saved_search_id(search) {
+            cx.emit(FavoritesEvent::DedupPulse(existing));
+            return AddOutcome::Existing(existing);
+        }
+        let sort_index = self
+            .entries
+            .last()
+            .map(|f| f.sort_index + 1024.0)
+            .unwrap_or(0.0);
+        let name = name.trim().to_string();
+        let fav = Favorite {
+            id: FavoriteId::new(),
+            kind: FavoriteKind::SavedSearch,
+            target: FavoriteTarget::SavedSearch(search.to_value()),
+            display_name: (!name.is_empty() && name != search.query).then_some(name),
+            custom_icon: None,
+            sort_index,
+            date_added: now_unix(),
+        };
+        let id = fav.id;
+        let index = self.entries.len();
+        self.entries.push(fav.clone());
+        self.persist_save(fav, cx);
+        // Probe the root now, so a search saved below a folder that has
+        // since gone dims at once instead of at the next mount event.
+        self.refresh_state(cx);
+        cx.emit(FavoritesEvent::Added { id, index });
+        cx.notify();
+        AddOutcome::Added(id)
+    }
+
+    /// Id of the favorite holding `search`, if it is already saved.
+    pub fn saved_search_id(
+        &self,
+        search: &ferail_core::favorites::SavedSearch,
+    ) -> Option<FavoriteId> {
+        self.entries
+            .iter()
+            .find(|f| {
+                f.target
+                    .saved_search()
+                    .is_some_and(|saved| saved.same_search(search))
+            })
+            .map(|f| f.id)
     }
 
     /// Id of the favorite pinning tag `name`, if any. Tag favorites are
@@ -583,5 +647,59 @@ pub fn maybe_seed_dev_favorites(favorites: &mut Favorites, cx: &mut Context<Favo
             continue;
         }
         let _ = favorites.add_path(p, FavoriteKind::Folder, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferail_core::favorites::SavedSearch;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn a_search_saved_twice_is_one_favorite(cx: &mut TestAppContext) {
+        let favorites = cx.new(|_| Favorites::new(None));
+        let search = SavedSearch::new(Path::new("/tmp"), "invoice", false, false, "auto");
+        let first = favorites.update(cx, |f, cx| {
+            f.add_saved_search(&search, "Invoices".into(), cx)
+        });
+        let AddOutcome::Added(id) = first else {
+            panic!("the first save adds a favorite");
+        };
+        // The same question under another name, fetched by another engine.
+        let again = SavedSearch::new(Path::new("/tmp"), "invoice", false, false, "walker");
+        let second = favorites.update(cx, |f, cx| f.add_saved_search(&again, "Bills".into(), cx));
+        assert!(matches!(second, AddOutcome::Existing(existing) if existing == id));
+        // Another folder is another search.
+        let elsewhere = search.with_root(Path::new("/var"));
+        let third = favorites.update(cx, |f, cx| {
+            f.add_saved_search(&elsewhere, "Invoices".into(), cx)
+        });
+        assert!(matches!(third, AddOutcome::Added(other) if other != id));
+
+        favorites.read_with(cx, |f, _| {
+            assert_eq!(f.entries().len(), 2);
+            let saved = f.entry_by_id(id).unwrap();
+            assert_eq!(saved.kind, FavoriteKind::SavedSearch);
+            assert_eq!(saved.effective_label(), "Invoices");
+            assert_eq!(saved.target.saved_search(), Some(search.clone()));
+            assert_eq!(f.saved_search_id(&again), Some(id));
+            // A saved search is found by id, never through the path index.
+            assert!(!f.contains_path(Path::new("/tmp")));
+        });
+    }
+
+    #[gpui::test]
+    fn a_search_saved_under_its_own_query_keeps_no_separate_name(cx: &mut TestAppContext) {
+        let favorites = cx.new(|_| Favorites::new(None));
+        let search = SavedSearch::new(Path::new("/tmp"), "size:>1gb", false, false, "auto");
+        favorites.update(cx, |f, cx| {
+            f.add_saved_search(&search, "size:>1gb".into(), cx)
+        });
+        favorites.read_with(cx, |f, _| {
+            let saved = &f.entries()[0];
+            assert_eq!(saved.display_name, None);
+            assert_eq!(saved.effective_label(), "size:>1gb");
+        });
     }
 }

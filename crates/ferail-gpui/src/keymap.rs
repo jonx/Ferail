@@ -283,6 +283,7 @@ fn install_binding(cx: &mut App, id: CommandId, kb_str: &str) -> bool {
         // -- Disk Usage -------------------------------------------
         "view.disk_usage" => bind!(OpenDiskUsage, ctx),
         "view.close_results" => bind!(CloseToolResult, ctx),
+        "view.save_search" => bind!(crate::shell::SaveSearch, ctx),
         "disk_usage.open_in_window" => {
             bind!(PopOutDiskUsage, ctx)
         }
