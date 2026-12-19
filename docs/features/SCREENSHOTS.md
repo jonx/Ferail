@@ -100,6 +100,8 @@ look more interesting.
   own preference, and this is how the hidden-entry and arrangement paths get
   exercised against a real menu rather than only in unit tests).
 - **Panels & overlays**: `--preview`, `--properties` (Get Info),
+  `--properties-keys <list>` (keystrokes sent to the Get Info window once
+  its record has landed, such as `f2 pause x enter pause`),
   `--rename`, `--new-folder`, `--shortcuts-help[-filter]`, `--simulate-toast`,
   `--simulate-progress`, `--simulate-task-panel`, `--update-dialog <state>`
   (Software Update dialog seeded with `checking` / `uptodate` / `available` /

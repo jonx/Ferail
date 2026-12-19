@@ -234,6 +234,18 @@ second click, so double-clicking a selected folder renamed it instead of
 opening it. `--click-rows` in the screenshot harness drives the gesture for
 real (`0,0:2` expects Open, `0,pause,0` expects rename).
 
+The standalone Get Info window renames too: the name in its header is the
+control. A click on it, F2, or Return on macOS swaps it for an editor with
+the part before the extension selected. Return or a click elsewhere
+commits, Escape leaves the editor and keeps the window open. The rename
+runs through `Shell::rename_from_info`, the worker, reload, re-selection
+and undo path of inline rename, so Undo takes it back like one made in the
+list; a refused name stays in the editor with the reason under it. The
+window then follows the entry to its new path. A volume, the preview
+pane's embedded record and Private Mode show the name as plain text.
+`--properties-keys` in the screenshot harness drives it
+(`f2 pause enter b i l a n enter pause`).
+
 ## Feedback UX Policy
 
 Ferail's mutation feedback should stay calm. The UI itself is the confirmation

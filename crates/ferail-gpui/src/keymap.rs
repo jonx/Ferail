@@ -16,7 +16,7 @@
 use ferail_core::commands::{CommandId, Shortcut, all_commands};
 use gpui::{App, KeyBinding};
 
-use crate::entry_info::{ENTRY_INFO_CONTEXT, EntryInfoDismiss};
+use crate::entry_info::{ENTRY_INFO_CONTEXT, EntryInfoDismiss, EntryInfoRename};
 use crate::private_mode::TogglePrivateMode;
 #[cfg(windows)]
 use crate::shell::ShowWindowsContextMenu;
@@ -549,6 +549,11 @@ pub(crate) fn install_extras(cx: &mut App) {
         KeyBinding::new("secondary-c", ViewerCopy, Some(VIEWER_CONTEXT)),
         KeyBinding::new("secondary-shift-c", ViewerCopyPath, Some(VIEWER_CONTEXT)),
         KeyBinding::new("escape", EntryInfoDismiss, Some(ENTRY_INFO_CONTEXT)),
+        // Rename from the Get Info header: F2 everywhere, and Return on
+        // macOS, where it is the rename key of the file list.
+        KeyBinding::new("f2", EntryInfoRename, Some(ENTRY_INFO_CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("enter", EntryInfoRename, Some(ENTRY_INFO_CONTEXT)),
         // Built-in text editor window (docs/features/TEXT_EDITOR.md).
         // Esc / Cmd+W close through the unsaved-changes guard; Cmd+S
         // saves. Not in the catalogue: they only exist inside this

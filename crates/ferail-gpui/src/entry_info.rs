@@ -34,11 +34,11 @@ use ferail_core::platform_properties::{
 use ferail_core::platform_shortcuts::{ShortcutInfo, ShortcutResolver as _, ShortcutTarget};
 use gpui::*;
 use gpui_component::{
-    ActiveTheme, Root, Sizable,
+    ActiveTheme, Root, Sizable, WindowExt as _,
     button::Button,
     checkbox::Checkbox,
     h_flex,
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
     tooltip::Tooltip,
     v_flex,
 };
@@ -57,7 +57,7 @@ pub struct EntryInfoIdentity {
     pub revision: ferail_core::revision_cache::FileRevision,
 }
 
-actions!(entry_info, [EntryInfoDismiss]);
+actions!(entry_info, [EntryInfoDismiss, EntryInfoRename]);
 
 /// The seven canonical Finder colors, in the order the swatch row shows them.
 const TAG_COLORS: [TagColor; 7] = [
@@ -598,6 +598,22 @@ enum GatherState {
     Ready(EntryInfo),
 }
 
+/// The name editor of the standalone window's header, alive while the name
+/// is being edited.
+struct RenameEdit {
+    input: Entity<InputState>,
+    /// Why the typed name was refused, shown under the editor.
+    error: Option<SharedString>,
+    /// The rename is running on a worker: the editor is locked until it
+    /// settles.
+    committing: bool,
+    /// The window hosting the editor, for the Window menu label.
+    window: AnyWindowHandle,
+    /// Input events, and the Escape interceptor that cancels the edit
+    /// before the window's own Escape closes it.
+    _subscriptions: [Subscription; 2],
+}
+
 /// The modal's content view. Owns the target path and the gathered record;
 /// gathers on construction and re-renders when it lands. Edits write
 /// through the native crates, then re-gather so the panel shows truth.
@@ -628,6 +644,8 @@ pub struct EntryInfoView {
     /// One-shot guard: grab focus on the window's first paint so Esc works
     /// immediately, before any control is clicked.
     did_focus: bool,
+    /// The header's name editor while the name is being edited.
+    rename: Option<RenameEdit>,
     /// Holds this window's spiral-cascade slot for its lifetime; dropping it
     /// (on window close) frees the slot. `None` for the embedded preview,
     /// which isn't a standalone window. Kept only for its `Drop`.
@@ -692,6 +710,7 @@ impl EntryInfoView {
             known_size,
             focus_handle: cx.focus_handle(),
             did_focus: false,
+            rename: None,
             _cascade: cascade,
         };
         this.refresh(cx);
@@ -737,6 +756,7 @@ impl EntryInfoView {
         self.kind = String::new();
         self.known_size = known_size;
         self.identity = None;
+        self.rename = None;
         self.state = GatherState::Loading;
         self.refresh(cx);
     }
@@ -1103,6 +1123,245 @@ impl EntryInfoView {
     fn on_dismiss(&mut self, _: &EntryInfoDismiss, window: &mut Window, _cx: &mut Context<Self>) {
         window.remove_window();
     }
+
+    fn on_rename(&mut self, _: &EntryInfoRename, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_rename(window, cx);
+    }
+
+    /// The header name can be edited: a standalone window showing a file
+    /// or folder under its real name. A volume's name is not a path leaf,
+    /// and Private Mode shows a stand-in.
+    fn can_rename(&self) -> bool {
+        !self.embedded
+            && !crate::private_mode::enabled()
+            && matches!(&self.state, GatherState::Ready(info) if info.target != InfoTarget::Volume)
+            && self.path.file_name().is_some()
+    }
+
+    /// Swap the header name for an editor holding it, the part before the
+    /// extension selected. A second call refocuses the open editor.
+    fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(edit) = &self.rename {
+            edit.input.read(cx).focus_handle(cx).focus(window, cx);
+            return;
+        }
+        if !self.can_rename() {
+            return;
+        }
+        let is_dir =
+            matches!(&self.state, GatherState::Ready(info) if info.target == InfoTarget::Folder);
+        let name = self.name.clone();
+        let selection_end = crate::shell::name_selection_end(&name, is_dir);
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .submit_on_enter(true)
+                .default_value(name)
+                .placeholder(tr!("New name"))
+        });
+        input.update(cx, |state, cx| {
+            state.set_selected_range(0..selection_end, cx)
+        });
+        let events = cx.subscribe_in(
+            &input,
+            window,
+            |this, _state, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    if let Some(edit) = &mut this.rename
+                        && edit.error.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => this.commit_rename(window, cx),
+                // Clicking elsewhere accepts the name, as in the file list.
+                // Escape drops the editor before focus moves, so the Blur
+                // that follows finds nothing to commit.
+                InputEvent::Blur if window.is_window_active() => this.commit_rename(window, cx),
+                _ => {}
+            },
+        );
+        // The focused Input resolves its own Escape before this window's
+        // binding, so the raw keystroke is taken here: Escape leaves the
+        // editor first and closes the window only on the next press.
+        let view = cx.weak_entity();
+        let host = window.window_handle();
+        let escape = cx.intercept_keystrokes(move |event, window, app| {
+            if event.keystroke.key != "escape"
+                || window.window_handle() != host
+                || window.has_active_dialog(app)
+            {
+                return;
+            }
+            let handled = view
+                .update(app, |this, cx| this.cancel_rename(window, cx))
+                .unwrap_or(false);
+            if handled {
+                app.stop_propagation();
+            }
+        });
+        self.rename = Some(RenameEdit {
+            input: input.clone(),
+            error: None,
+            committing: false,
+            window: host,
+            _subscriptions: [events, escape],
+        });
+        // Mount first, focus on the next frame: an entity focused before
+        // its element exists does not keep the focus.
+        window.on_next_frame(move |window, cx| {
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Leave the editor without renaming. Returns whether an editor was
+    /// open, so the Escape that closed it is not also read as "close the
+    /// window". A rename already on its worker is left to settle.
+    fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(edit) = &self.rename else {
+            return false;
+        };
+        if !edit.committing {
+            self.rename = None;
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
+        true
+    }
+
+    /// Validate the typed name and rename on a worker, through the Shell so
+    /// the folder reloads, the row is re-selected and the rename can be
+    /// undone like one made in the file list.
+    fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = &self.rename else {
+            return;
+        };
+        if edit.committing {
+            return;
+        }
+        let typed = edit.input.read(cx).value().to_string();
+        if typed == self.name {
+            self.cancel_rename(window, cx);
+            return;
+        }
+        let refused = |this: &mut Self, error: SharedString, cx: &mut Context<Self>| {
+            if let Some(edit) = &mut this.rename {
+                edit.error = Some(error);
+            }
+            cx.notify();
+        };
+        if typed.trim().is_empty() {
+            refused(self, tr!("A name can’t be empty."), cx);
+            return;
+        }
+        let disk = match ferail_fs_native::paths::display_to_os(&typed) {
+            Ok(name) => name,
+            Err(error) => {
+                refused(self, error.into(), cx);
+                return;
+            }
+        };
+        let old_path = self.path.clone();
+        #[cfg(target_os = "aros")]
+        let new_path = match ferail_fs_native::rename::sibling_native_path(&old_path, &disk) {
+            Ok(path) => path,
+            Err(error) => {
+                refused(
+                    self,
+                    tr!("Rename failed: {detail}", detail = error.to_string()),
+                    cx,
+                );
+                return;
+            }
+        };
+        #[cfg(not(target_os = "aros"))]
+        let new_path = {
+            let mut path = old_path.clone();
+            path.set_file_name(&disk);
+            path
+        };
+        if new_path == old_path {
+            self.cancel_rename(window, cx);
+            return;
+        }
+        if let Some(edit) = &mut self.rename {
+            edit.committing = true;
+        }
+        cx.notify();
+
+        let view = cx.weak_entity();
+        let (from, to) = (old_path.clone(), new_path.clone());
+        match self.shell.upgrade() {
+            Some(shell) => shell.update(cx, |shell, cx| {
+                shell.rename_from_info(
+                    old_path,
+                    new_path,
+                    move |error, cx| {
+                        let _ = view.update(cx, |this, cx| this.rename_settled(from, to, error, cx));
+                    },
+                    window,
+                    cx,
+                );
+            }),
+            // No main window left to own the undo entry: rename directly.
+            None => cx
+                .spawn(async move |this, cx| {
+                    let error = cx
+                        .background_executor()
+                        .spawn(async move {
+                            ferail_fs_native::rename::rename_no_replace(&old_path, &new_path)
+                                .err()
+                                .map(|e| e.to_string())
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| this.rename_settled(from, to, error, cx));
+                })
+                .detach(),
+        }
+    }
+
+    /// The rename finished. On success the window follows the entry to its
+    /// new path; on failure the editor reopens with the reason under it.
+    fn rename_settled(
+        &mut self,
+        from: PathBuf,
+        to: PathBuf,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.path != from {
+            return;
+        }
+        match error {
+            Some(detail) => {
+                if let Some(edit) = &mut self.rename {
+                    edit.committing = false;
+                    edit.error = Some(tr!("Rename failed: {detail}", detail = detail));
+                }
+            }
+            None => {
+                let host = self.rename.take().map(|edit| edit.window);
+                self.name = display_name(&to, InfoTarget::File, None);
+                self.path = to;
+                // The cached native properties belonged to the old name.
+                self.identity = None;
+                // The editor held the focus: take it back on the next paint
+                // so Escape closes the window again.
+                self.did_focus = false;
+                if let Some(host) = host {
+                    let label = tr!(
+                        "Get Info: {name}",
+                        name = crate::private_mode::present_leaf_str(&self.name, false)
+                    );
+                    crate::process_state::process_state(cx)
+                        .relabel_aux_window(host, label.to_string());
+                    cx.defer(crate::boot::refresh_window_menu);
+                }
+                self.refresh(cx);
+            }
+        }
+        cx.notify();
+    }
 }
 
 impl Focusable for EntryInfoView {
@@ -1168,17 +1427,43 @@ impl Render for EntryInfoView {
             window.focus(&self.focus_handle, cx);
         }
         let shown_name = crate::private_mode::present_leaf_str(&self.name, false);
-        let mut header = v_flex().gap_0p5().child(
+        let name_line = div()
+            .text_scale_lg()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(if crate::private_mode::enabled() {
+                SharedString::from(shown_name.clone()).into_any_element()
+            } else {
+                name_hazard_element(&shown_name, "popup-name")
+            });
+        let name_element = if let Some(edit) = &self.rename {
+            v_flex()
+                .gap_1()
+                .child(Input::new(&edit.input).small().disabled(edit.committing))
+                .children(edit.error.clone().map(|error| {
+                    div()
+                        .text_scale_xs()
+                        .text_color(cx.theme().danger)
+                        .child(error)
+                }))
+                .into_any_element()
+        } else if self.can_rename() {
+            // The name is the rename control: a click opens the editor.
+            let hover = cx.theme().muted;
             div()
-                .text_scale_lg()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(if crate::private_mode::enabled() {
-                    SharedString::from(shown_name.clone()).into_any_element()
-                } else {
-                    name_hazard_element(&shown_name, "popup-name")
-                }),
-        );
-        if !crate::private_mode::enabled()
+                .id("popup-name-rename")
+                .rounded_sm()
+                .cursor_text()
+                .hover(move |style| style.bg(hover))
+                .tooltip(move |window, cx| Tooltip::new(tr!("Rename")).build(window, cx))
+                .on_click(cx.listener(|this, _, window, cx| this.begin_rename(window, cx)))
+                .child(name_line)
+                .into_any_element()
+        } else {
+            name_line.into_any_element()
+        };
+        let mut header = v_flex().gap_0p5().child(name_element);
+        if self.rename.is_none()
+            && !crate::private_mode::enabled()
             && let Some(warn) = name_hazard_warning(&self.name)
         {
             header = header.child(
@@ -1199,6 +1484,7 @@ impl Render for EntryInfoView {
             .key_context(ENTRY_INFO_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_dismiss))
+            .on_action(cx.listener(Self::on_rename))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

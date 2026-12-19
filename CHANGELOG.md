@@ -8,6 +8,13 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Rename from the Get Info window.** The name at the top of the window
+  was plain text. Click it, or press F2 (Return on macOS), to edit it in
+  place, with the part before the extension selected. Return or a click
+  elsewhere renames, Escape leaves the name alone, and Undo in the main
+  window takes the rename back. A name that is already taken is refused
+  with the reason shown under the field.
+
 - **Tagging several files at once does what the menu says.** With some of
   the selected files already carrying a tag, choosing that tag swapped it:
   files that had it lost it and the others gained it. It now adds the tag to

@@ -48,7 +48,7 @@ pub type ArchiveOpSettled = Box<dyn FnOnce(bool, &mut Shell, &mut Context<Shell>
 /// Selection Zed/Finder/Explorer use when rename starts: a directory selects
 /// its whole name; a file leaves the final extension in place.  Byte offsets
 /// are intentional: gpui-component's selection API is UTF-8-byte based.
-fn inline_name_selection_end(name: &str, is_dir: bool) -> usize {
+pub(crate) fn inline_name_selection_end(name: &str, is_dir: bool) -> usize {
     if is_dir {
         return name.len();
     }
@@ -4451,6 +4451,43 @@ impl Shell {
                 }
                 this.refresh_inline_name_surface(target, cx);
             })),
+            window,
+            cx,
+        );
+    }
+
+    /// Rename one entry for a Get Info window through the worker, reload,
+    /// re-selection and undo path of inline rename. `settled` receives the
+    /// failure, if any; a failure also raises a notice in `window`.
+    pub(crate) fn rename_from_info(
+        &mut self,
+        old_path: PathBuf,
+        new_path: PathBuf,
+        settled: impl FnOnce(Option<String>, &mut App) + 'static,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::trail::command("Rename");
+        let parent = old_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| old_path.clone());
+        let (from, to) = (old_path.clone(), new_path.clone());
+        self.spawn_file_op_with_settled(
+            parent,
+            move || {
+                ferail_fs_native::rename::rename_no_replace(&from, &to)
+                    .map_err(|e| e.to_string())?;
+                Ok(vec![to])
+            },
+            ferail_core::msgid!("Rename"),
+            None,
+            FileOpSuccessToast::None,
+            FileOpUndo::Rename {
+                current: new_path,
+                original: old_path,
+            },
+            Some(Box::new(move |_this, error, cx| settled(error, cx))),
             window,
             cx,
         );

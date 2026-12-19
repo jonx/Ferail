@@ -204,8 +204,7 @@ Net-new, but each sits on plumbing that already exists.
 
 ## Preview, Get Info and viewer
 
-- Get Info follow-ups: **inline rename inside the popup** (the name is
-  read-only there; F2 still renames); **undo coverage** for attribute,
+- Get Info follow-ups: **undo coverage** for attribute,
   permission and tag edits; combined **multi-item Get Info**; real Windows and
   Linux gather (unix `stat_info` yields perms and dates; NSURL and
   volume-format reads are macOS-only). For timestamps, the remaining parity is

@@ -119,6 +119,9 @@ pub struct Args {
     pub sort: Option<(String, bool)>,
     /// Open Get Info / properties panel. Lands in Stage 8.
     pub properties: bool,
+    /// Keystrokes dispatched to the Get Info window once its record has
+    /// landed (`pause` waits), to drive the header's rename editor.
+    pub properties_keys: Option<String>,
     /// Simulate macOS traffic-light inset on the tabstrip. N/A:
     /// the GPUI shell already has native window chrome.
     pub mac_chrome: bool,
@@ -420,6 +423,7 @@ pub fn parse_args() -> Args {
                 args.sort = Some((col, asc));
             }
             "--properties" => args.properties = true,
+            "--properties-keys" => args.properties_keys = iter.next(),
             "--mac-chrome" => args.mac_chrome = true,
             "--rename" => args.rename = true,
             "--inline-rename" => args.inline_rename = true,
@@ -570,6 +574,7 @@ OPTIONS
   --preview                Show preview pane (always on today).
   --sort <column[-desc]>   Sort by name | size | kind | magic | mtime | ant ± desc.
   --properties             Open Get Info pane. Lands in Stage 8.
+  --properties-keys <list> Keystrokes sent to the Get Info window (`pause` waits).
   --rename                 Start inline rename for the selected row.
   --inline-rename          Explicit alias for --rename.
   --new-folder             Open the new-folder dialog.
@@ -1097,6 +1102,22 @@ pub fn run(args: Args) -> Result<()> {
             } else {
                 handle.into()
             };
+            if let (true, Some(keys)) = (capture_newest_window, args.properties_keys.clone()) {
+                for k in keys.split_whitespace() {
+                    if k == "pause" {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(300))
+                            .await;
+                        continue;
+                    }
+                    let _ = cx.update_window(capture_handle, |_, window, cx| {
+                        if let Ok(ks) = gpui::Keystroke::parse(k) {
+                            window.dispatch_keystroke(ks, cx);
+                            window.draw(cx).clear(cx);
+                        }
+                    });
+                }
+            }
             // Secure default: prepare the requested real UI first, then arm
             // the process-wide fail-closed presentation before capture.  The
             // unsafe opt-out is intentionally verbose and screenshot-only.

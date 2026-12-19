@@ -611,6 +611,19 @@ impl ProcessState {
             .push(AuxWindow { handle, label });
     }
 
+    /// Give a registered secondary window a new Window-menu label, after
+    /// what it shows was renamed.
+    pub fn relabel_aux_window(&self, handle: gpui::AnyWindowHandle, label: String) {
+        if let Some(window) = self
+            .aux_windows
+            .borrow_mut()
+            .iter_mut()
+            .find(|w| w.handle == handle)
+        {
+            window.label = label;
+        }
+    }
+
     /// Live secondary windows, oldest first, with the dead ones pruned.
     /// `cx` is only used to test whether each handle still resolves.
     pub fn live_aux_windows(&self, cx: &mut gpui::App) -> Vec<AuxWindow> {

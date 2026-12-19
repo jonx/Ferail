@@ -55,6 +55,7 @@ mod dupe_panel;
 mod dupes;
 mod file_ops;
 pub(crate) use file_ops::ExtractMode;
+pub(crate) use file_ops::inline_name_selection_end as name_selection_end;
 pub use file_ops::ArchiveOpSettled;
 pub(crate) use file_ops::pick_destination_folder;
 pub(crate) use file_ops::{ArchiveSaveRequest, TransferMode};
