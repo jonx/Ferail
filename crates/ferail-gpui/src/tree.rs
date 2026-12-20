@@ -80,10 +80,12 @@ pub(crate) trait SidebarRowMetrics: Styled + Sized {
 
 impl<T: Styled + Sized> SidebarRowMetrics for T {}
 
-/// Horizontal gutter (px) between the tree rows and the sidebar edges,
-/// so a selected row's rounded highlight reads as an inset pill rather
-/// than a full-bleed bar.
-pub(crate) const TREE_ROW_INSET: f32 = 6.0;
+/// Padding inside every expanded sidebar row and section header
+/// ([`SidebarTokens::row_pad`](ferail_design::SidebarTokens)), scaled with
+/// UI zoom.
+pub(crate) fn sidebar_row_pad() -> gpui::Rems {
+    crate::text::base_rems(ferail_design::SidebarTokens::BASE.row_pad)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TreeRowIcon {
@@ -231,7 +233,7 @@ pub(crate) fn section_header(label: SharedString, cx: &App) -> Div {
     let theme = cx.theme();
     h_flex()
         .flex_shrink_0()
-        .px_2()
+        .px(sidebar_row_pad())
         .rounded(theme.radius)
         .text_scale_xs()
         .font_weight(FontWeight::SEMIBOLD)
@@ -258,7 +260,7 @@ pub(crate) fn collapsible_section_header(
         )))
         .flex_shrink_0()
         .w_full()
-        .px_2()
+        .px(sidebar_row_pad())
         .gap_1()
         .items_center()
         .rounded(theme.radius)
@@ -310,7 +312,7 @@ pub struct SidebarSectionDrag {
 impl Render for SidebarSectionDrag {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px_2()
+            .px(sidebar_row_pad())
             .py_1()
             .rounded(cx.theme().radius)
             .bg(cx.theme().popover)
@@ -567,16 +569,10 @@ impl SidebarItem for TreeSection {
         v_flex()
             .w_full()
             .when(!icon_only, |this| this.child(header))
-            // Inset the tree rows with a small horizontal gutter so a
-            // selected row's rounded highlight floats clear of the
-            // sidebar edges (Finder-style) instead of running edge to
-            // edge. The rows stay `w_full` inside the padded box, so no
-            // row overflows and the connector guides shift with them.
             .when(icon_only || !self.section_collapsed, |this| {
                 this.child(
                     v_flex()
                         .w_full()
-                        .when(!icon_only, |this| this.px(px(TREE_ROW_INSET)))
                         .children(rows),
                 )
             })
@@ -619,9 +615,11 @@ pub(crate) fn render_tree_row(
     let row_key: SharedString = format!("tree-row-{}", path.display()).into();
     let caret_key: SharedString = format!("tree-caret-{}", path.display()).into();
 
-    // 8px base + ~14px per depth level: readable indentation
-    // without taking too much sidebar width.
-    let indent = px(8.0 + 14.0 * depth as f32);
+    // The row padding (scaled with zoom) + 14px per depth level: readable
+    // indentation without taking too much sidebar width. The caret column
+    // and connector lines are fixed-px, so the padding is resolved to px.
+    let row_pad = crate::text::base_px_at_zoom(ferail_design::SidebarTokens::BASE.row_pad, cx);
+    let indent = row_pad + px(14.0 * depth as f32);
 
     let drag_path = path.clone();
     let drag_label: SharedString = drag_path
@@ -840,7 +838,7 @@ pub(crate) fn render_tree_row(
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left(px(8.0 + 14.0 * level as f32))
+                .left(row_pad + px(14.0 * level as f32))
                 .w(px(14.0 + stub_extra))
                 .flex()
                 .flex_col();
@@ -1109,7 +1107,7 @@ pub(crate) fn render_tree_row(
                 ((total.saturating_sub(available)) as f32 / total as f32).clamp(0.0, 1.0);
             // Indent the bar so it sits under the label, skipping
             // caret + icon columns (16 + 4 + 16 + 4 = ~40 DIPs).
-            let bar_indent = px(8.0 + 14.0 * depth as f32 + 40.0);
+            let bar_indent = row_pad + px(14.0 * depth as f32 + 40.0);
             // Finder draws this bar ~140 DIPs wide. Rather than pin a
             // fixed width that gets clipped when the user drags the
             // sidebar narrow, let the track flex to fill whatever room is

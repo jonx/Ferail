@@ -199,6 +199,26 @@ pub struct HitTokens {
     pub input: f32,
 }
 
+/// Horizontal geometry of the expanded sidebar, in logical px at
+/// `ui_scale = 1.0`. `ferail-gpui` applies these rem-relative, so UI zoom
+/// scales them with the text and icons beside them.
+#[derive(Clone, Copy, Debug)]
+pub struct SidebarTokens {
+    /// Between the sidebar's edges and its row highlights.
+    pub gutter: f32,
+    /// Inside every row and section header: between a row highlight's
+    /// edge and its icon or disclosure triangle.
+    pub row_pad: f32,
+}
+
+impl SidebarTokens {
+    /// The sidebar's spacing. Retune its density here.
+    pub const BASE: Self = Self {
+        gutter: 2.0,
+        row_pad: 4.0,
+    };
+}
+
 /// Icon dimensions for paint-time sizing. NSWorkspace returns icons at
 /// the physical pixel resolution requested; controls pick a logical
 /// size from this struct for hit-rect / cell layout.

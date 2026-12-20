@@ -33,7 +33,6 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
-    sidebar::Sidebar,
     v_flex,
 };
 

@@ -92,6 +92,21 @@ pub trait IconScale: Styled + Sized {
 
 impl<T: Styled + Sized> IconScale for T {}
 
+/// A layout dimension authored in logical px at `ui_scale == 1`, as
+/// rems, so it scales with UI zoom like the text and icons beside it.
+/// For design-token spacing such as [`ferail_design::SidebarTokens`].
+pub(crate) fn base_rems(px_at_base: f32) -> gpui::Rems {
+    rems(px_at_base / BASE_REM_PX)
+}
+
+/// The same dimension resolved to pixels at the current zoom, for
+/// geometry that must add it to fixed-px lengths (the sidebar tree's
+/// indent and connector lines).
+pub(crate) fn base_px_at_zoom(px_at_base: f32, cx: &gpui::App) -> gpui::Pixels {
+    use gpui_component::ActiveTheme as _;
+    gpui::px(px_at_base * f32::from(cx.theme().font_size) / BASE_REM_PX)
+}
+
 /// Extension mirroring gpui's [`Styled::truncate`] but eliding the
 /// **middle** of the text (Finder-style) instead of the end, so a
 /// filename keeps both its start and its extension visible: a long

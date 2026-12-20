@@ -81,7 +81,7 @@ impl SidebarItem for LinuxVolumesSection {
                         gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
                     })
                 })
-                .when(!self.icon_only, |row| row.px_2().gap_2())
+                .when(!self.icon_only, |row| row.px(crate::tree::sidebar_row_pad()).gap_2())
                 .hover(|row| row.bg(theme.sidebar_accent.opacity(0.5)))
                 .when(mounting, |row| row.opacity(0.5))
                 .child(

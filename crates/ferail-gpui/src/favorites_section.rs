@@ -73,7 +73,7 @@ impl Render for FavoriteDragPayload {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         div()
-            .px_2()
+            .px(crate::tree::sidebar_row_pad())
             .py_1()
             .bg(theme.background)
             .border_1()
@@ -245,7 +245,7 @@ impl SidebarItem for FavoritesSection {
             .id(ElementId::Name(header_key))
             .flex_shrink_0()
             .w_full()
-            .px_2()
+            .px(crate::tree::sidebar_row_pad())
             .gap_1()
             .items_center()
             .rounded(theme.radius)
@@ -345,7 +345,7 @@ impl SidebarItem for FavoritesSection {
                 // "put something here"; `drag_over` then deepens the fill.
                 .min_h(px(40.0))
                 .mx_2()
-                .px_2()
+                .px(crate::tree::sidebar_row_pad())
                 .py_1()
                 .rounded_md()
                 .border_1()
@@ -528,7 +528,7 @@ fn render_favorite_row(
         .w_full()
         .sidebar_row(icon_only)
         .when(icon_only, |this| this.justify_center())
-        .when(!icon_only, |this| this.px_2().gap_2())
+        .when(!icon_only, |this| this.px(crate::tree::sidebar_row_pad()).gap_2())
         .items_center()
         .text_scale_sm()
         .rounded(theme.radius)

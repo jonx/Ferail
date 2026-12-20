@@ -335,6 +335,12 @@ grid ended up rendering its `r`/`w`/`x` labels oversized).
   `Icon` already inherits the rem-scaled ambient font size unless given an
   explicit `with_size(px(…))`: the one such site (sidebar locations)
   pre-multiplies by `ui_scale` instead, since `Size` is px-only.
+- **Sidebar spacing** comes from `ferail_design::SidebarTokens::BASE`: the
+  `gutter` between the sidebar edges and its row highlights, and the
+  `row_pad` inside every row and section header. `crate::text::base_rems`
+  applies them rem-relative. The folder tree adds `row_pad` to its fixed-px
+  indent and connector lines, so it resolves the token through
+  `crate::text::base_px_at_zoom` instead.
 - **Exceptions kept on explicit `px`:** glyph affordances pinned to a
   fixed-size box (disclosure triangles, the favorites `+`, the viewer seek
   grip); the code-block preview font (a separate "content font" axis, cf.

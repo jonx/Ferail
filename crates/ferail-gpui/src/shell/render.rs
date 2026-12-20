@@ -5093,18 +5093,67 @@ impl Render for Shell {
                 .children(section_rows)
                 .into_any_element()
         } else {
-            let mut sidebar = Sidebar::new("shell-sidebar").w_full();
+            // gpui-component's `Sidebar` pads its content by a fixed 12 DIPs
+            // on each side and clips anything drawn there, which left a
+            // dead band beside the rows. This is the same container (a
+            // virtual list of sections in the sidebar colours) with the
+            // design system's sidebar gutter instead.
+            let mut items: Vec<ShellSidebarItem> = Vec::with_capacity(sections.len() * 2 + 1);
             for (section_id, section) in sections {
-                sidebar = sidebar
-                    .child(ShellSidebarItem::section_gap(
-                        crate::tree::SidebarSectionGap::new(Some(section_id), weak.clone()),
-                    ))
-                    .child(section);
+                items.push(ShellSidebarItem::section_gap(
+                    crate::tree::SidebarSectionGap::new(Some(section_id), weak.clone()),
+                ));
+                items.push(section);
             }
-            sidebar
-                .child(ShellSidebarItem::section_gap(
-                    crate::tree::SidebarSectionGap::new(None, weak.clone()),
-                ))
+            items.push(ShellSidebarItem::section_gap(
+                crate::tree::SidebarSectionGap::new(None, weak.clone()),
+            ));
+            let content_len = items.len();
+            let overdraw = px(window.viewport_size().height.as_f32() * 0.3);
+            let list_state = window
+                .use_keyed_state("shell-sidebar-list-state", cx, |_, _| {
+                    gpui::ListState::new(content_len, gpui::ListAlignment::Top, overdraw)
+                })
+                .read(cx)
+                .clone();
+            if list_state.item_count() != content_len {
+                list_state.reset(content_len);
+            }
+            let items: Rc<Vec<ShellSidebarItem>> = Rc::new(items);
+            v_flex()
+                .id("shell-sidebar")
+                .size_full()
+                .overflow_hidden()
+                .bg(cx.theme().tokens.sidebar)
+                .text_color(cx.theme().sidebar_foreground)
+                .border_r_1()
+                .border_color(cx.theme().sidebar_border)
+                .child(
+                    v_flex()
+                        .id("shell-sidebar-inner")
+                        .size_full()
+                        .px(crate::text::base_rems(ferail_design::SidebarTokens::BASE.gutter))
+                        .child(
+                            gpui::list(list_state.clone(), move |ix, window, cx| {
+                                let last = ix + 1 == content_len;
+                                div()
+                                    .id(ix)
+                                    .when_some(items.get(ix).cloned(), |this, item| {
+                                        this.child(
+                                            gpui_component::sidebar::SidebarItem::render(
+                                                item, ix, window, cx,
+                                            )
+                                            .into_any_element(),
+                                        )
+                                    })
+                                    .when(ix == 0, |this| this.pt_3())
+                                    .when(last, |this| this.pb_3())
+                                    .into_any_element()
+                            })
+                            .size_full(),
+                        )
+                        .vertical_scrollbar(&list_state),
+                )
                 .into_any_element()
         };
 

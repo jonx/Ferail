@@ -19,7 +19,7 @@ use crate::multi_table::context_menu::FittedContextMenuExt as _;
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ElementId, SharedString, WeakEntity, div, px};
+use gpui::{AnyElement, App, ElementId, SharedString, WeakEntity, div};
 use gpui_component::sidebar::SidebarItem;
 use gpui_component::{ActiveTheme, Collapsible, h_flex, v_flex};
 
@@ -173,10 +173,6 @@ impl SidebarItem for LocationsSection {
                 this.child(
                     v_flex()
                         .w_full()
-                        // Sidebar itself already leaves 8 DIPs around its
-                        // 48-DIP icon strip. A second inset made only 20 DIPs
-                        // available for our 24-DIP glyph and clipped it.
-                        .when(!collapsed, |this| this.px(px(crate::tree::TREE_ROW_INSET)))
                         .children(rows),
                 )
             })
@@ -222,7 +218,6 @@ impl SidebarItem for PlatformLocationsSection {
                 this.child(
                     v_flex()
                         .w_full()
-                        .when(!collapsed, |this| this.px(px(crate::tree::TREE_ROW_INSET)))
                         .children(rows),
                 )
             })
@@ -313,9 +308,6 @@ impl SidebarItem for WindowsNamespaceSection {
                 this.child(
                     v_flex()
                         .w_full()
-                        .when(!self.collapsed, |this| {
-                            this.px(px(crate::tree::TREE_ROW_INSET))
-                        })
                         .children(rows),
                 )
             })
@@ -347,7 +339,7 @@ fn render_windows_namespace_row(
         .when(collapsed, |this| this.h_9())
         .when(!collapsed, |this| this.h(crate::file_list::list_row_height()))
         .when(collapsed, |this| this.justify_center())
-        .when(!collapsed, |this| this.px_2().gap_2())
+        .when(!collapsed, |this| this.px(crate::tree::sidebar_row_pad()).gap_2())
         .items_center()
         .rounded(theme.radius)
         .cursor_pointer()
@@ -426,7 +418,7 @@ fn render_platform_location_row(
         .when(collapsed, |this| this.h_9())
         .when(!collapsed, |this| this.h(crate::file_list::list_row_height()))
         .when(collapsed, |this| this.justify_center())
-        .when(!collapsed, |this| this.px_2().gap_2())
+        .when(!collapsed, |this| this.px(crate::tree::sidebar_row_pad()).gap_2())
         .items_center()
         .flex_shrink_0()
         .rounded(theme.radius)
@@ -548,7 +540,7 @@ fn render_location_row(
         .when(collapsed, |this| this.h_9())
         .when(!collapsed, |this| this.h(crate::file_list::list_row_height()))
         .when(collapsed, |this| this.justify_center())
-        .when(!collapsed, |this| this.px_2().gap_2())
+        .when(!collapsed, |this| this.px(crate::tree::sidebar_row_pad()).gap_2())
         .items_center()
         .flex_shrink_0()
         .rounded(theme.radius)
