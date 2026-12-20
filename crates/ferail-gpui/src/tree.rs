@@ -52,10 +52,18 @@ use crate::shell::Shell;
 /// stay at 16: they're affordances, not icons.
 pub(crate) const SIDEBAR_ICON_PX: f32 = 24.0;
 
-/// Sidebar row metrics shared by every section. An expanded sidebar
-/// row is as tall as a file-list row and draws its icon in the list's
-/// icon slot, so the sidebar and the list beside it read at one density.
-/// The collapsed icon rail keeps its larger glyph and padding.
+/// Height of an expanded sidebar row: the file list's row height at
+/// `ui_scale == 1`, applied rem-relative so it grows with UI zoom along
+/// with the icon inside it.
+pub(crate) fn sidebar_row_height() -> gpui::Rems {
+    crate::text::base_rems(f32::from(crate::file_list::list_row_height()))
+}
+
+/// Sidebar row metrics shared by every section. At `ui_scale == 1` an
+/// expanded sidebar row is as tall as a file-list row and draws its icon at
+/// the list's icon size, so the sidebar and the list beside it read at one
+/// density; both follow UI zoom. The collapsed icon rail keeps its larger
+/// glyph and padding.
 pub(crate) trait SidebarRowMetrics: Styled + Sized {
     /// Row height: the list's row height, or `py_1` around the glyph on
     /// the icon rail.
@@ -63,17 +71,18 @@ pub(crate) trait SidebarRowMetrics: Styled + Sized {
         if icon_only {
             self.py_1()
         } else {
-            self.h(crate::file_list::list_row_height())
+            self.h(sidebar_row_height())
         }
     }
 
     /// Icon size: the list's icon slot (`slot`, from
-    /// [`crate::file_list::list_icon_slot`]), or `icon_px` on the rail.
+    /// [`crate::file_list::list_icon_slot`]), or `icon_px` on the rail,
+    /// both rem-relative.
     fn sidebar_icon(self, icon_only: bool, icon_px: f32, slot: f32) -> Self {
         if icon_only {
             self.icon_px(icon_px)
         } else {
-            self.size(px(slot))
+            self.icon_px(slot)
         }
     }
 }
@@ -640,7 +649,7 @@ pub(crate) fn render_tree_row(
         // keeps its own padding around the larger glyph.
         .when(icon_only, |this| this.py_1().justify_center())
         .when(!icon_only, |this| {
-            this.h(crate::file_list::list_row_height())
+            this.h(sidebar_row_height())
                 .pl(indent)
                 .pr_2()
                 .gap_1()
@@ -842,11 +851,15 @@ pub(crate) fn render_tree_row(
                 .w(px(14.0 + stub_extra))
                 .flex()
                 .flex_col();
+            let elbow_h = crate::text::base_px_at_zoom(
+                f32::from(crate::file_list::list_row_height()) / 2.0,
+                cx,
+            );
             let elbow = || {
                 div()
                     .ml(px(7.0))
                     .w(px(7.0 + stub_extra))
-                    .h(crate::file_list::list_row_height() / 2.0)
+                    .h(elbow_h)
                     .border_l_1()
                     .border_b_1()
                     .border_color(line)
@@ -916,11 +929,11 @@ pub(crate) fn render_tree_row(
     };
     let list_slot = (!icon_only).then(|| crate::file_list::list_icon_slot(cx));
     let sized = |el: gpui::Img| match list_slot {
-        Some(slot) => el.size(px(slot)),
+        Some(slot) => el.icon_px(slot),
         None => el.icon_px(icon_px),
     };
     let sized_svg = |el: gpui::Svg| match list_slot {
-        Some(slot) => el.size(px(slot)),
+        Some(slot) => el.icon_px(slot),
         None => el.icon_px(icon_px),
     };
     let icon_el = match icon {
@@ -937,7 +950,7 @@ pub(crate) fn render_tree_row(
     };
     let icon_box = div().flex_shrink_0();
     let icon_box = match list_slot {
-        Some(slot) => icon_box.size(px(slot)),
+        Some(slot) => icon_box.icon_px(slot),
         None => icon_box.icon_px(icon_px),
     };
     row = row.child(icon_box.child(icon_el));

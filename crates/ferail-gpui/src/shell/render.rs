@@ -5146,7 +5146,6 @@ impl Render for Shell {
                                             .into_any_element(),
                                         )
                                     })
-                                    .when(ix == 0, |this| this.pt_3())
                                     .when(last, |this| this.pb_3())
                                     .into_any_element()
                             })

@@ -337,7 +337,7 @@ fn render_windows_namespace_row(
         ))
         .w_full()
         .when(collapsed, |this| this.h_9())
-        .when(!collapsed, |this| this.h(crate::file_list::list_row_height()))
+        .when(!collapsed, |this| this.h(crate::tree::sidebar_row_height()))
         .when(collapsed, |this| this.justify_center())
         .when(!collapsed, |this| this.px(crate::tree::sidebar_row_pad()).gap_2())
         .items_center()
@@ -416,7 +416,7 @@ fn render_platform_location_row(
         ))
         .w_full()
         .when(collapsed, |this| this.h_9())
-        .when(!collapsed, |this| this.h(crate::file_list::list_row_height()))
+        .when(!collapsed, |this| this.h(crate::tree::sidebar_row_height()))
         .when(collapsed, |this| this.justify_center())
         .when(!collapsed, |this| this.px(crate::tree::sidebar_row_pad()).gap_2())
         .items_center()
@@ -538,7 +538,7 @@ fn render_location_row(
         // A list row tall on the expanded sidebar (see
         // `tree::SidebarRowMetrics`); 36 DIPs on the icon rail.
         .when(collapsed, |this| this.h_9())
-        .when(!collapsed, |this| this.h(crate::file_list::list_row_height()))
+        .when(!collapsed, |this| this.h(crate::tree::sidebar_row_height()))
         .when(collapsed, |this| this.justify_center())
         .when(!collapsed, |this| this.px(crate::tree::sidebar_row_pad()).gap_2())
         .items_center()
