@@ -111,6 +111,14 @@ across ([split view](docs/features/SPLIT_VIEW.md)):
 
 ![Split view](docs/images/tour-split.png)
 
+**Just the volumes**: Mini Mode (`Cmd+Shift+M`) folds Ferail into one small
+window you park anywhere. Every volume gets a capacity bar that carries its
+free space, percentage used and total size, and the folders you drop on the
+window stay under them as shortcuts
+([mini mode](docs/features/MINI_MODE.md)):
+
+<img src="docs/images/tour-mini-mode.png" alt="Mini Mode" width="272">
+
 **Deceptive filenames, exposed**: zero-widths, bidi overrides, homoglyphs and
 disguised whitespace are rendered as visible chips instead of letting a name lie:
 
