@@ -139,6 +139,13 @@ do, over the AROS libraries (`c/shell_glue.c`):
 - **Paths.** AROS paths are byte strings; a `PathBuf::join` of a device
   root yields `DEV:/x`, which DOS reads as the parent of the root, so every
   path handed to DOS drops the slash after the colon.
+- **Change watching.** notify's AROS backend (`pomaros/notify`, branch
+  `aros-7.0`, through `packaging/aros/aros-patches.toml`) watches each
+  shown directory with a DOS notification request (`StartNotify()`) and
+  re-reads it only when the handler reports a change; nothing polls. A
+  directory whose handler has no notification support (FAT, CD-ROM) is
+  polled every 5 s by the `fs-watcher` thread instead. gpui-component's
+  theme watch uses the same backend (branch `aros-8.2`).
 - **Stack.** GPUI needs megabytes of stack. The command re-runs its own
   segment list on a 16 MB stack through `RunCommand` when started with less;
   `ferail.startup` sets `Stack 16000000` up front.

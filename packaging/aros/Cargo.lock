@@ -4928,10 +4928,10 @@ dependencies = [
 [[package]]
 name = "notify"
 version = "7.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c533b4c39709f9ba5005d8002048266593c1cfaf3c5f0739d5b8ab0c6c504009"
+source = "git+https://github.com/pomaros/notify?rev=b18ebcc0c675b0de4a9a2a8c679185f5b2b12811#b18ebcc0c675b0de4a9a2a8c679185f5b2b12811"
 dependencies = [
  "bitflags 2.13.0",
+ "cc",
  "filetime",
  "fsevent-sys",
  "inotify 0.10.2",
@@ -4939,7 +4939,7 @@ dependencies = [
  "libc",
  "log",
  "mio",
- "notify-types 1.0.1",
+ "notify-types 1.0.0",
  "walkdir",
  "windows-sys 0.52.0",
 ]
@@ -4947,17 +4947,17 @@ dependencies = [
 [[package]]
 name = "notify"
 version = "8.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d3d07927151ff8575b7087f245456e549fea62edf0ec4e565a5ee50c8402bc3"
+source = "git+https://github.com/pomaros/notify?rev=7625ce0fc472d7a80d12323ef0f6999fdaec58a7#7625ce0fc472d7a80d12323ef0f6999fdaec58a7"
 dependencies = [
  "bitflags 2.13.0",
+ "cc",
  "fsevent-sys",
  "inotify 0.11.5",
  "kqueue",
  "libc",
  "log",
  "mio",
- "notify-types 2.1.0",
+ "notify-types 2.0.0",
  "walkdir",
  "windows-sys 0.60.2",
 ]
@@ -4978,21 +4978,16 @@ dependencies = [
 
 [[package]]
 name = "notify-types"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "585d3cb5e12e01aed9e8a1f70d5c6b5e86fe2a6e48fc8cd0b3e0b8df6f6eb174"
+version = "1.0.0"
+source = "git+https://github.com/pomaros/notify?rev=b18ebcc0c675b0de4a9a2a8c679185f5b2b12811#b18ebcc0c675b0de4a9a2a8c679185f5b2b12811"
 dependencies = [
  "instant",
 ]
 
 [[package]]
 name = "notify-types"
-version = "2.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42b8cfee0e339a0337359f3c88165702ac6e600dc01c0cc9579a92d62b08477a"
-dependencies = [
- "bitflags 2.13.0",
-]
+version = "2.0.0"
+source = "git+https://github.com/pomaros/notify?rev=7625ce0fc472d7a80d12323ef0f6999fdaec58a7#7625ce0fc472d7a80d12323ef0f6999fdaec58a7"
 
 [[package]]
 name = "ntapi"

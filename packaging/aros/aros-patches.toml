@@ -81,3 +81,8 @@ mio = { path = "../../aros-project/crate-store/mio-1.2.1" }
 tempfile = { path = "../../aros-project/crate-store/tempfile-3.27.0" }
 serde = { path = "../../aros-project/crate-store/serde-1.0.228" }
 serde_core = { path = "../../aros-project/crate-store/serde_core-1.0.228" }
+# notify with the AROS backend on DOS file notification (StartNotify) instead
+# of the poll watcher: branch aros-7.0 of pomaros/notify for Ferail's own
+# directory watches, aros-8.2 for gpui-component's theme watch.
+notify = { git = "https://github.com/pomaros/notify", rev = "b18ebcc0c675b0de4a9a2a8c679185f5b2b12811" }
+notify8 = { package = "notify", git = "https://github.com/pomaros/notify", rev = "7625ce0fc472d7a80d12323ef0f6999fdaec58a7" }
