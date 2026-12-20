@@ -11,7 +11,8 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 - **Sidebar icons follow the zoom again.** Since 0.8.4 the sidebar icons
   and rows kept the same size when you zoomed the interface in or out,
   while the text beside them grew and shrank. They scale with it again.
-  The sidebar also loses an empty band above its first section.
+  The sidebar also loses an empty band above its first section, and its
+  rows sit a little further from the left edge than in 0.8.5.
 
 ## 0.8.5 - 2026-12-20
 

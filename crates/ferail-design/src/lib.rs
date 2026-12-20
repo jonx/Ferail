@@ -214,7 +214,7 @@ pub struct SidebarTokens {
 impl SidebarTokens {
     /// The sidebar's spacing. Retune its density here.
     pub const BASE: Self = Self {
-        gutter: 2.0,
+        gutter: 6.0,
         row_pad: 4.0,
     };
 }
