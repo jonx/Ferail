@@ -177,9 +177,11 @@ pub fn path_segments(path: &Path) -> Vec<(String, PathBuf)> {
                 pending_prefix = Some(p.as_os_str().to_os_string());
             }
             Component::RootDir => {
-                let mut root_str: OsString = pending_prefix.take().unwrap_or_default();
-                root_str.push(std::path::MAIN_SEPARATOR_STR);
-                accum = PathBuf::from(root_str);
+                // The platform spells the root: `C:` + `\`, `/`, or an AROS
+                // volume whose own colon is the root (`DATA:`, never `DATA:/`,
+                // which AmigaDOS reads as the volume's parent).
+                accum = PathBuf::from(pending_prefix.take().unwrap_or_default());
+                accum.push(component.as_os_str());
                 // Navigation keeps the real (possibly `\\?\`-verbatim) path;
                 // the label is the clean display form so a canonicalized root
                 // never shows as `\\?\C:\`.

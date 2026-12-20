@@ -548,10 +548,7 @@ impl MetadataDb {
     /// session tables alike.
     pub fn forget_under(&self, root: &Path) -> Result<()> {
         let exact = root.to_string_lossy().to_string();
-        let mut prefix = exact.clone();
-        if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
-            prefix.push(std::path::MAIN_SEPARATOR);
-        }
+        let prefix = child_prefix(&exact);
         for schema in self.schemas() {
             for (table, column) in BROWSING_TABLES {
                 // `substr` rather than LIKE: a folder name may contain
@@ -899,10 +896,7 @@ impl MetadataDb {
 
     /// Drop every record under a trash directory, for Empty Trash.
     pub fn forget_put_back_under(&self, root: &Path) -> Result<()> {
-        let mut prefix = root.to_string_lossy().to_string();
-        if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
-            prefix.push(std::path::MAIN_SEPARATOR);
-        }
+        let prefix = child_prefix(&root.to_string_lossy());
         self.conn.execute(
             "DELETE FROM put_back WHERE trashed_path = ?1 OR trashed_path LIKE ?2 || '%'",
             params![root.to_string_lossy(), prefix],
@@ -1294,16 +1288,12 @@ impl MetadataDb {
     /// instead of reading again. The caller still checks each row's mtime
     /// and age.
     pub fn composable_folder_sizes_under(&self, dir: &str) -> Result<Vec<FolderSizeRecord>> {
-        let sep = std::path::MAIN_SEPARATOR;
-        let mut lower = dir.to_string();
-        if !lower.ends_with(sep) {
-            lower.push(sep);
-        }
+        let lower = child_prefix(dir);
         // The prefix with its last character bumped by one: the first
         // string that no longer starts with the prefix.
         let mut upper = lower.clone();
-        upper.pop();
-        upper.push(char::from_u32(sep as u32 + 1).unwrap_or(sep));
+        let last = upper.pop().unwrap_or(std::path::MAIN_SEPARATOR);
+        upper.push(char::from_u32(last as u32 + 1).unwrap_or(last));
         let mut stmt = self.conn.prepare(
             "SELECT path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable, \
                     allocated \
@@ -2863,4 +2853,17 @@ mod tests {
         db.set_ephemeral(false).unwrap();
         assert_eq!(db.latest_du_snapshot("/r").unwrap().unwrap().taken_at_unix, 1);
     }
+}
+
+/// The text every path strictly below the directory `dir` starts with: `dir`
+/// and one separator. An AROS volume or assign root (`DATA:`) is followed
+/// directly by its children (`DATA:Users`); `DATA:/` would be its parent.
+fn child_prefix(dir: &str) -> String {
+    let mut prefix = dir.to_string();
+    let rooted = prefix.ends_with(std::path::MAIN_SEPARATOR)
+        || (cfg!(target_os = "aros") && prefix.ends_with(':'));
+    if !rooted {
+        prefix.push(std::path::MAIN_SEPARATOR);
+    }
+    prefix
 }
