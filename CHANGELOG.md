@@ -8,6 +8,8 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+## 0.8.7 - 2026-12-20
+
 - **Mini Mode: Ferail as a small window of volumes and free space.** The
   new toolbar button right of Show Desktop, or Window ▸ Mini Mode
   (Cmd+Shift+M, also in the toolbar's "…" menu), hides the file windows and
