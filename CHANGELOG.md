@@ -8,6 +8,8 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+## 0.8.5 - 2026-12-20
+
 - **The sidebar gives its width to the names.** An empty band of about
   27 points sat left of every sidebar icon, so names in a narrow sidebar
   were cut to a letter or two. The icons now start about 8 points from the
