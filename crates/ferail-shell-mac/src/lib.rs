@@ -1367,6 +1367,42 @@ pub fn set_window_floating(ns_view: *mut std::ffi::c_void, floating: bool) {
 #[cfg(not(target_os = "macos"))]
 pub fn set_window_floating(_ns_view: *mut std::ffi::c_void, _floating: bool) {}
 
+/// Take a window off screen without closing it (`orderOut:`), or put it
+/// back (`orderFront:`), from one of its content NSViews. The window keeps
+/// its frame, its Space and everything it shows; Mini Mode hides the file
+/// windows this way. Returns whether the window was reached, so a caller
+/// can fall back to minimizing where hiding is not available. Main-thread
+/// only.
+#[cfg(target_os = "macos")]
+pub fn set_window_hidden(ns_view: *mut std::ffi::c_void, hidden: bool) -> bool {
+    use objc2::{msg_send, msg_send_id, rc::Retained, runtime::AnyObject};
+    use objc2_app_kit::NSWindow;
+    use objc2_foundation::MainThreadMarker;
+
+    if MainThreadMarker::new().is_none() || ns_view.is_null() {
+        return false;
+    }
+    let view: &AnyObject = unsafe { &*(ns_view as *const AnyObject) };
+    let window: Option<Retained<NSWindow>> = unsafe { msg_send_id![view, window] };
+    let Some(window) = window else {
+        return false;
+    };
+    let nil: *const AnyObject = std::ptr::null();
+    unsafe {
+        if hidden {
+            let _: () = msg_send![&*window, orderOut: nil];
+        } else {
+            let _: () = msg_send![&*window, orderFront: nil];
+        }
+    }
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_window_hidden(_ns_view: *mut std::ffi::c_void, _hidden: bool) -> bool {
+    false
+}
+
 /// Set the opacity of an entire top-level window, including its content and
 /// chrome. `opacity` is clamped away from zero so the viewer can never become
 /// completely invisible and impossible to recover. Main-thread only.

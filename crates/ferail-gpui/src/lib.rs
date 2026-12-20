@@ -61,6 +61,7 @@ pub mod locations_section;
 #[cfg(target_os = "linux")]
 pub mod linux_volumes;
 pub mod menu_plan;
+pub mod mini;
 pub mod multi_table;
 pub mod obs;
 pub mod overlay;

@@ -3059,6 +3059,30 @@ pub fn set_window_floating(hwnd_raw: *mut std::ffi::c_void, floating: bool) {
 #[cfg(not(windows))]
 pub fn set_window_floating(_ns_view: *mut std::ffi::c_void, _floating: bool) {}
 
+/// Take a window off screen without closing it, or put it back: the twin
+/// of macOS's `orderOut:` / `orderFront:`. Mini Mode hides the file windows
+/// this way. `SW_SHOWNA` shows the window where it was without activating
+/// it; the caller activates the one it wants in front. Returns whether the
+/// window was reached.
+#[cfg(windows)]
+pub fn set_window_hidden(hwnd_raw: *mut std::ffi::c_void, hidden: bool) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNA};
+    if hwnd_raw.is_null() {
+        return false;
+    }
+    let hwnd = HWND(hwnd_raw);
+    unsafe {
+        let _ = ShowWindow(hwnd, if hidden { SW_HIDE } else { SW_SHOWNA });
+    }
+    true
+}
+
+#[cfg(not(windows))]
+pub fn set_window_hidden(_ns_view: *mut std::ffi::c_void, _hidden: bool) -> bool {
+    false
+}
+
 /// Set whole-window opacity, matching macOS `NSWindow.alphaValue`.
 /// Keeps the layered style once enabled; other window effects may rely on it.
 #[cfg(windows)]

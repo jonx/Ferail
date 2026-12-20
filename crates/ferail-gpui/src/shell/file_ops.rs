@@ -107,6 +107,62 @@ fn copy_file_list_toast(count: usize, recursive: bool) -> gpui::SharedString {
     }
 }
 
+/// One failed eject, carried structured from the worker so the UI side
+/// can name the blocking apps.
+pub(crate) struct EjectFailure {
+    /// "“Untitled”" or "the disk".
+    pub what: String,
+    /// Platform error, shown when we can't name a blocker.
+    pub err: String,
+    pub busy: Vec<ferail_core::BusyApp>,
+}
+
+/// Eject the given `(mount path, display name)` volumes and report what
+/// was ejected and what failed. Blocking (the system flushes and closes
+/// the device): worker threads only. A single volume goes through
+/// `eject_volume`; several go through `eject_device`, which unmounts
+/// every partition before powering the device down.
+pub(crate) fn eject_attempt(volumes: &[(PathBuf, String)]) -> (Vec<String>, Vec<EjectFailure>) {
+    use ferail_core::BusyApp;
+
+    let mut ejected: Vec<String> = Vec::new();
+    let mut failures: Vec<EjectFailure> = Vec::new();
+    match volumes {
+        [] => {}
+        [(path, name)] => match crate::platform_shell::eject_volume(path) {
+            Ok(()) => ejected.push(name.clone()),
+            Err(e) => failures.push(EjectFailure {
+                what: tr!("\u{201C}{name}\u{201D}", name = name).to_string(),
+                err: e,
+                busy: crate::platform_shell::volume_busy_processes(path),
+            }),
+        },
+        many => {
+            let paths: Vec<&Path> = many.iter().map(|(p, _)| p.as_path()).collect();
+            match crate::platform_shell::eject_device(&paths) {
+                Ok(()) => ejected.extend(many.iter().map(|(_, n)| n.clone())),
+                Err(e) => {
+                    // Whoever holds a file open on *any* of the
+                    // device's volumes blocks the whole eject.
+                    let mut busy: Vec<BusyApp> = many
+                        .iter()
+                        .flat_map(|(p, _)| crate::platform_shell::volume_busy_processes(p))
+                        .collect();
+                    busy.sort_by(|a, b| a.name.cmp(&b.name));
+                    busy.dedup_by(|a, b| a.name == b.name);
+                    busy.truncate(5);
+                    failures.push(EjectFailure {
+                        what: tr!("the disk").to_string(),
+                        err: e,
+                        busy,
+                    });
+                }
+            }
+        }
+    }
+    (ejected, failures)
+}
+
 impl Shell {
     pub(crate) fn write_native_file_clipboard(
         &mut self,
@@ -2392,88 +2448,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use ferail_core::BusyApp;
         use crate::overlay::Notification;
 
-        /// One failed eject, carried structured from the worker so the
-        /// UI side can render the blocking apps as clickable chips.
-        struct EjectFailure {
-            /// "“Untitled”" or "the disk".
-            what: String,
-            /// Platform error, shown when we can't name a blocker.
-            err: String,
-            busy: Vec<BusyApp>,
-        }
-
-        let roots: Vec<PathBuf> = volumes.iter().map(|(p, _)| p.clone()).collect();
-        let released = self.release_volumes_for_eject(&roots, cx);
-
         let win = window.window_handle();
-        cx.spawn(async move |_this, cx| {
-            let (ejected, failures) = cx
-                .background_executor()
-                .spawn(async move {
-                    fn attempt(volumes: &[(PathBuf, String)]) -> (Vec<String>, Vec<EjectFailure>) {
-                        let mut ejected: Vec<String> = Vec::new();
-                        let mut failures: Vec<EjectFailure> = Vec::new();
-                        match volumes {
-                            [] => {}
-                            [(path, name)] => match crate::platform_shell::eject_volume(path) {
-                                Ok(()) => ejected.push(name.clone()),
-                                Err(e) => failures.push(EjectFailure {
-                                    what: tr!("\u{201C}{name}\u{201D}", name = name).to_string(),
-                                    err: e,
-                                    busy: crate::platform_shell::volume_busy_processes(path),
-                                }),
-                            },
-                            many => {
-                                let paths: Vec<&Path> =
-                                    many.iter().map(|(p, _)| p.as_path()).collect();
-                                match crate::platform_shell::eject_device(&paths) {
-                                    Ok(()) => ejected.extend(many.iter().map(|(_, n)| n.clone())),
-                                    Err(e) => {
-                                        // Whoever holds a file open on *any* of the
-                                        // device's volumes blocks the whole eject.
-                                        let mut busy: Vec<BusyApp> = many
-                                            .iter()
-                                            .flat_map(|(p, _)| {
-                                                crate::platform_shell::volume_busy_processes(p)
-                                            })
-                                            .collect();
-                                        busy.sort_by(|a, b| a.name.cmp(&b.name));
-                                        busy.dedup_by(|a, b| a.name == b.name);
-                                        busy.truncate(5);
-                                        failures.push(EjectFailure {
-                                            what: tr!("the disk").to_string(),
-                                            err: e,
-                                            busy,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                        (ejected, failures)
-                    }
-
-                    // We just dropped our own holds on the UI side; give
-                    // the released resources a beat to close their file
-                    // descriptors (mpv teardown, cancelled directory
-                    // walks) before the unmount samples the volume.
-                    // Blocking sleeps are fine here: this whole closure
-                    // is the blocking-eject worker.
-                    if released {
-                        std::thread::sleep(std::time::Duration::from_millis(500));
-                    }
-                    let (ejected, failures) = attempt(&volumes);
-                    if failures.is_empty() || !released {
-                        return (ejected, failures);
-                    }
-                    // Descriptors can outlive our 500 ms grace; one
-                    // slower retry before blaming other apps in a toast.
-                    std::thread::sleep(std::time::Duration::from_millis(1000));
-                    attempt(&volumes)
-                })
-                .await;
+        self.eject_volumes_then(volumes, cx, move |ejected, failures, cx| {
             let _ = win.update(cx, |_, window, cx| {
                 if failures.is_empty() && !ejected.is_empty() {
                     let msg = match ejected.as_slice() {
@@ -2531,6 +2509,47 @@ impl Shell {
                     window.push_notice(note, cx);
                 }
             });
+        });
+    }
+
+    /// The eject itself, without its report: release Ferail's own holds
+    /// on the volumes, run [`eject_attempt`] on a worker, and hand what
+    /// was ejected and what failed to `done` on the UI thread.
+    /// [`Self::eject_volumes`] reports with notifications; the Mini Mode
+    /// window reports in its own rows.
+    pub(crate) fn eject_volumes_then(
+        &mut self,
+        volumes: Vec<(PathBuf, String)>,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(Vec<String>, Vec<EjectFailure>, &mut App) + 'static,
+    ) {
+        let roots: Vec<PathBuf> = volumes.iter().map(|(p, _)| p.clone()).collect();
+        let released = self.release_volumes_for_eject(&roots, cx);
+
+        cx.spawn(async move |_this, cx| {
+            let (ejected, failures) = cx
+                .background_executor()
+                .spawn(async move {
+                    // We just dropped our own holds on the UI side; give
+                    // the released resources a beat to close their file
+                    // descriptors (mpv teardown, cancelled directory
+                    // walks) before the unmount samples the volume.
+                    // Blocking sleeps are fine here: this whole closure
+                    // is the blocking-eject worker.
+                    if released {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                    let (ejected, failures) = eject_attempt(&volumes);
+                    if failures.is_empty() || !released {
+                        return (ejected, failures);
+                    }
+                    // Descriptors can outlive our 500 ms grace; one
+                    // slower retry before blaming other apps in a toast.
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                    eject_attempt(&volumes)
+                })
+                .await;
+            cx.update(|cx| done(ejected, failures, cx));
         })
         .detach();
     }

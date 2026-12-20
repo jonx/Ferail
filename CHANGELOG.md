@@ -8,6 +8,31 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Mini Mode: Ferail as a small window of volumes and free space.** The
+  new toolbar button right of Show Desktop, or Window ▸ Mini Mode
+  (Cmd+Shift+M, also in the toolbar's "…" menu), hides the file windows and
+  leaves one small window you can drag anywhere. Launching with `--mini`
+  starts in this mode.
+  - Each volume shows its name with an eject button, and under it a bar
+    with the figures written inside: free space on the left, the used
+    percentage and the total size on the right. The bar turns orange at
+    90 % full and red at 95 %.
+  - Double-click a volume to come back with it open in a new tab. Click it,
+    with either button, for Open in New Tab, Get Info, Reveal, Copy Path
+    and Disk Usage.
+  - Drop folders on the window to keep them as shortcuts under the volumes,
+    each with the number of files it holds and their size. They open the
+    same way, and their actions include removing one.
+  - A name too long for its line loses its middle and keeps both ends.
+  - The header has Show Desktop, a layers button that keeps the mini window
+    above other applications, and the button that brings the file windows
+    back as they were.
+  - Settings ▸ Layout ▸ Mini Mode sets the window's text size, from 70 % to
+    130 % of the interface's, and the window resizes to match.
+  - Checked on macOS only. The Windows and Linux versions have not been run
+    yet, and dropping folders from the system file manager has had no
+    hands-on test.
+
 ## 0.8.6 - 2026-12-20
 
 - **Sidebar icons follow the zoom again.** Since 0.8.4 the sidebar icons

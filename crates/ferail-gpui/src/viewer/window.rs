@@ -4237,7 +4237,7 @@ impl ViewerWindow {
 /// Both are pointers, so one signature serves both.
 ///
 /// `None` on any other backend, where the shell stubs no-op anyway.
-fn content_ns_view(window: &Window) -> Option<*mut std::ffi::c_void> {
+pub(crate) fn content_ns_view(window: &Window) -> Option<*mut std::ffi::c_void> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     // UFCS: gpui::Window has an inherent `window_handle()` (the gpui
     // entity handle) that shadows the raw-window-handle trait method.

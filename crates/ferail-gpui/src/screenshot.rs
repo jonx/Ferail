@@ -282,6 +282,18 @@ pub struct Args {
     /// ([`crate::favorite_icon_picker`]) instead of the shell, so the
     /// Lucide glyph grid can be captured headlessly.
     pub icon_picker: bool,
+    /// Mini Mode (docs/features/MINI_MODE.md). Launching the GUI with
+    /// `--mini` starts it reduced to the mini window; with `--screenshot`
+    /// the capture is that window instead of the shell, and
+    /// `--mini-actions N` unfolds the Nth line's action list, counting
+    /// the volumes and then the shortcuts.
+    pub mini: bool,
+    pub mini_actions: Option<usize>,
+    /// `--mini-text-scale F`: the window's text size, whatever the
+    /// setting says.
+    pub mini_text_scale: Option<f32>,
+    /// `--mini-shortcut PATH`, repeatable: the window's shortcut list.
+    pub mini_shortcuts: Vec<PathBuf>,
     /// Launch the GUI with every optional background subsystem off,
     /// no watcher, folder sizes, thumbnails, file-detail scan, metadata
     /// DB, volume-info refresh, or volume/power/stats watchers. The
@@ -495,6 +507,19 @@ pub fn parse_args() -> Args {
                 args.viewer_step = iter.next().and_then(|s| s.parse().ok()).unwrap_or(1);
             }
             "--icon-picker" => args.icon_picker = true,
+            "--mini" => args.mini = true,
+            "--mini-actions" => {
+                args.mini = true;
+                args.mini_actions = iter.next().and_then(|s| s.parse().ok());
+            }
+            "--mini-text-scale" => {
+                args.mini = true;
+                args.mini_text_scale = iter.next().and_then(|s| s.parse().ok());
+            }
+            "--mini-shortcut" => {
+                args.mini = true;
+                args.mini_shortcuts.extend(iter.next().map(PathBuf::from));
+            }
             "--safe-mode" => args.safe_mode = true,
             "--drag-ghost" => args.drag_ghost = iter.next().and_then(|s| s.parse().ok()),
             // `ferail ~/Downloads`: a bare path opens the window there, the
@@ -711,6 +736,10 @@ pub fn run(args: Args) -> Result<()> {
     let image_editor_target = args.image_editor.clone();
     let drag_ghost = args.drag_ghost;
     let icon_picker = args.icon_picker;
+    let mini = args.mini;
+    let mini_actions = args.mini_actions;
+    let mini_shortcuts = args.mini_shortcuts.clone();
+    let mini_text_scale = args.mini_text_scale;
 
     let shell_args = ShellArgs::from(&args);
 
@@ -910,6 +939,21 @@ pub fn run(args: Args) -> Result<()> {
                         let view = cx.new(|cx| {
                             crate::image_edit::ImageEditView::new(
                                 canonical, name, None, None, None, true, window, cx,
+                            )
+                        });
+                        cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                    } else if mini {
+                        // Headless Mini Mode window. It sizes itself to its
+                        // rows, so `--width` / `--height` only seed it.
+                        let process = crate::process_state::process_state(cx);
+                        let view = cx.new(|cx| {
+                            crate::mini::MiniView::new_for_screenshot(
+                                process,
+                                mini_actions,
+                                mini_shortcuts.clone(),
+                                mini_text_scale,
+                                window,
+                                cx,
                             )
                         });
                         cx.new(|cx| gpui_component::Root::new(view, window, cx))

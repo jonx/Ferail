@@ -1489,6 +1489,12 @@ pub fn prevent_display_sleep(_reason: &str) -> Option<SleepBlocker> {
 /// impl will key off the gpui/compositor handle instead. No-op for now.
 pub fn set_window_floating(_handle: *mut c_void, _floating: bool) {}
 
+/// Hide or show a window without closing it. Not available here: the
+/// caller minimizes instead.
+pub fn set_window_hidden(_handle: *mut c_void, _hidden: bool) -> bool {
+    false
+}
+
 /// Whole-window opacity. Wayland has no universal equivalent and the X11
 /// property needs the real backend handle, so this remains a parity stub.
 pub fn set_window_opacity(_handle: *mut c_void, _opacity: f32) {}

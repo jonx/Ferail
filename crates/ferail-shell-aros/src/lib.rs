@@ -755,6 +755,12 @@ pub fn prevent_display_sleep(_reason: &str) -> Option<SleepBlocker> {
 /// the GPUI backend, and these docking primitives have no AROS form.
 pub fn set_window_floating(_handle: *mut c_void, _floating: bool) {}
 
+/// Hide or show a window without closing it. Not available here: the
+/// caller minimizes instead.
+pub fn set_window_hidden(_handle: *mut c_void, _hidden: bool) -> bool {
+    false
+}
+
 pub fn set_window_opacity(_handle: *mut c_void, _opacity: f32) {}
 
 pub fn current_mouse_location() -> (f64, f64) {

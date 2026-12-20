@@ -7,6 +7,49 @@ Multi-iter spec work under the Slow AI method. Currently covers two specs:
 
 ---
 
+# 2026-12-20 Mini Mode
+
+Ferail reduced to one small window of volumes and free space
+([MINI_MODE.md](docs/features/MINI_MODE.md)).
+
+- **A separate window, not the file window made small.** Shrinking the
+  window in place needed a second layout inside the shell, a way to set the
+  window frame on every platform, and care not to lose the window's own
+  size, zoom and full-screen state. Hiding the file windows and opening a
+  dedicated one touches none of that.
+- **Actions unfold under the row instead of a popup menu.** Popup menus are
+  drawn inside their window; in a window of two rows a menu of seven
+  entries is cut off. A native menu would have meant a nested AppKit run
+  loop inside a gpui event.
+- **Double-click opens a volume, a single click does not.** The whole
+  window is its own drag handle, so a single click that left the mode would
+  fire on every clumsy drag.
+- **Eject reports in the row.** The notification the sidebar uses is wider
+  than this window.
+- **The figures are inside the bar.** One taller bar across the row carries
+  free space, used percentage and total, and the eject button moves up to
+  the name. The fills are tints so one text colour reads over both parts.
+- **Eject is not in the action list.** The row's button does it. The list
+  keeps Eject All, which the button cannot express.
+- **Shortcuts are the window's own list, not the sidebar's Favorites.**
+  Favorites can hold dozens of entries, tags and saved searches; showing
+  them all defeats a small window, and choosing among them needs a second
+  setting. A folder dropped here is wanted here.
+- **A shortcut shows files and size, measured through the file list's
+  folder-size cache.** One cache and one invalidation path; the Performance
+  setting that turns the walker off turns these figures off too.
+- **A drop only adds a shortcut.** Copying into the line under the pointer,
+  as the sidebar does, would make the same gesture mean two things in a
+  window with no room to tell them apart.
+- **Either mouse button unfolds the actions.** Five or six entries do not
+  make two lists worth remembering apart.
+- **The toolbar button folds first among its neighbours.** The command
+  stays in the "…" menu, so losing the button in a narrow window costs
+  nothing.
+- **Exit is two arrows, not four.** Show Desktop's glyph is four corner
+  arrows and sits in the same header.
+- **Deferred:** restoring the mode at launch without `--mini`.
+
 # 2026-11-10 Split view
 
 Two of a window's tabs can be shown at once

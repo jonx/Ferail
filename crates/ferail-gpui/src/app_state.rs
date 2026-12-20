@@ -270,6 +270,21 @@ pub struct AppState {
     /// while a video plays or a slideshow runs (docs/features/POWER.md).
     /// `None` == never set (defaults to `true`).
     pub viewer_keep_awake: Option<bool>,
+    /// Where the Mini Mode window was last left
+    /// (docs/features/MINI_MODE.md): its origin as `x,y` in the
+    /// coordinates `Window::bounds` reports, and the display it was on.
+    /// `None` == never moved (opens in the top-right corner of the main
+    /// display). A position that no longer falls on a display is clamped
+    /// back on screen when the window opens.
+    pub mini_origin: Option<(f32, f32)>,
+    pub mini_display: Option<u64>,
+    /// Mini Mode "Stay on Top". `None` == never set (off).
+    pub mini_on_top: Option<bool>,
+    /// Mini Mode text size, as a share of the interface's. `None` ==
+    /// never set (the interface's own size).
+    pub mini_text_scale: Option<f32>,
+    /// The folders dropped on the Mini Mode window, in the order shown.
+    pub mini_shortcuts: Vec<PathBuf>,
     /// Whether the Recents feature is on at all. `None` == never set
     /// (defaults to `true`). Off hides the sidebar section and stops
     /// pushing folders into the recents cache; the Ant Trail keeps its
@@ -570,6 +585,7 @@ fn parse(text: &str) -> AppState {
             "tab_v2" if out.session_tabs.len() < MAX_SESSION_TABS => {
                 out.session_tabs.extend(decode_path(val))
             }
+            "mini_shortcut" => out.mini_shortcuts.extend(decode_path(val)),
             "privacy_exclude_v2" => {
                 if let Some(path) = decode_path(val) {
                     out.privacy_excluded.push(path);
@@ -705,6 +721,22 @@ fn parse(text: &str) -> AppState {
             }
             "viewer_keep_awake" => {
                 out.viewer_keep_awake = parse_bool(val);
+            }
+            "mini_origin" => {
+                out.mini_origin = val.trim().split_once(',').and_then(|(x, y)| {
+                    let x = x.trim().parse::<f32>().ok()?;
+                    let y = y.trim().parse::<f32>().ok()?;
+                    (x.is_finite() && y.is_finite()).then_some((x, y))
+                });
+            }
+            "mini_display" => {
+                out.mini_display = val.trim().parse::<u64>().ok();
+            }
+            "mini_text_scale" => {
+                out.mini_text_scale = val.trim().parse::<f32>().ok().map(|n| n.clamp(0.6, 1.5));
+            }
+            "mini_on_top" => {
+                out.mini_on_top = parse_bool(val);
             }
             "browse_enabled" => out.browse_enabled = parse_bool(val),
             "favorites_enabled" => out.favorites_enabled = parse_bool(val),
@@ -968,6 +1000,21 @@ fn serialize(state: &AppState) -> String {
     if let Some(b) = state.viewer_keep_awake {
         s.push_str(&format!("viewer_keep_awake={b}\n"));
     }
+    if let Some((x, y)) = state.mini_origin {
+        s.push_str(&format!("mini_origin={x},{y}\n"));
+    }
+    if let Some(id) = state.mini_display {
+        s.push_str(&format!("mini_display={id}\n"));
+    }
+    if let Some(b) = state.mini_on_top {
+        s.push_str(&format!("mini_on_top={b}\n"));
+    }
+    if let Some(z) = state.mini_text_scale {
+        s.push_str(&format!("mini_text_scale={z}\n"));
+    }
+    for folder in &state.mini_shortcuts {
+        s.push_str(&format!("mini_shortcut={}\n", encode_path(folder)));
+    }
     if let Some(b) = state.browse_enabled {
         s.push_str(&format!("browse_enabled={b}\n"));
     }
@@ -1121,12 +1168,14 @@ mod tests {
         let state = AppState {
             last_dir: Some(path.clone()),
             session_tabs: vec![path.clone()],
+            mini_shortcuts: vec![path.clone(), PathBuf::from("/second")],
             privacy_excluded: vec![path],
             ..Default::default()
         };
         let decoded = parse(&serialize(&state));
         assert_eq!(decoded.last_dir, state.last_dir);
         assert_eq!(decoded.session_tabs, state.session_tabs);
+        assert_eq!(decoded.mini_shortcuts, state.mini_shortcuts);
         assert_eq!(decoded.privacy_excluded, state.privacy_excluded);
         assert_eq!(decoded.remember_nothing, None);
         assert_eq!(

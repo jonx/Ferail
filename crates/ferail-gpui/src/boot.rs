@@ -178,6 +178,8 @@ pub fn run_gui(args: screenshot::Args) {
     let height = args.height.unwrap_or(760) as f32;
     let theme_mode = args.theme;
     let settings_page = args.settings;
+    // `--mini`: start reduced to the Mini Mode window.
+    let start_mini = args.mini;
     let initial_archive = args.archive;
     let initial_directory = args
         .navigate
@@ -455,6 +457,10 @@ pub fn run_gui(args: screenshot::Args) {
             bring_all_to_front(cx);
         });
 
+        // Window ▸ Mini Mode. App-level so the same shortcut leaves the
+        // mode from the mini window, which is not a Shell.
+        cx.on_action(|_: &crate::mini::ToggleMiniMode, cx| crate::mini::toggle(cx));
+
         install_aux_window_slot_actions(cx);
         install_app_menus(cx);
 
@@ -512,6 +518,7 @@ pub fn run_gui(args: screenshot::Args) {
                         initial_archive,
                         initial_directory,
                         true,
+                        start_mini,
                     );
                 });
             })
@@ -541,7 +548,7 @@ fn settings_window_opts(width: f32, height: f32) -> WindowOptions {
 /// route through this so there's one place that owns window options
 /// and process-state hookup.
 pub fn open_shell_window(cx: &mut App) {
-    open_shell_window_sized(cx, None, None, None, false);
+    open_shell_window_sized(cx, None, None, None, false, false);
 }
 
 #[cfg(feature = "screenshot-harness")]
@@ -685,10 +692,15 @@ fn open_shell_window_sized(
     // The launch window reopens the last session's tabs; a later Cmd+N
     // window is a new one and starts with a single tab.
     restore_session: bool,
+    // Launched with `--mini`: the window opens off screen and Mini Mode
+    // takes over, so leaving the mode has this window to come back to.
+    start_mini: bool,
 ) {
     let (w, h) = size_hint.unwrap_or((1180.0, 760.0));
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::centered(size(px(w), px(h)), cx)),
+        show: !start_mini,
+        focus: !start_mini,
         // gpui-component's TitleBar replaces the macOS default title
         // text + adopts the traffic-light area so our custom title-
         // bar content (brand + filter + nav) sits flush across the top,
@@ -732,6 +744,9 @@ fn open_shell_window_sized(
             #[cfg(windows)]
             let _ = crate::platform_shell::rearm_crash_dump_handler();
             install_native_drag_operations();
+            if start_mini {
+                cx.update(crate::mini::enter);
+            }
         }
     })
     .detach();
@@ -1063,6 +1078,11 @@ pub(crate) fn install_app_menus(cx: &mut App) {
 /// window title on all three.
 fn window_menu_items(cx: &mut App) -> Vec<MenuItem> {
     let mut items = vec![
+        MenuItem::action(
+            title("window.mini_mode", "Mini Mode"),
+            crate::mini::ToggleMiniMode,
+        )
+        .checked(crate::mini::active(cx)),
         MenuItem::action(
             title("window.bring_all_to_front", "Bring All to Front"),
             BringAllToFront,

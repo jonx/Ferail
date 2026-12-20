@@ -863,6 +863,14 @@ const CATALOGUE: &[CommandSpec] = &[
         category: Category::Window,
         shortcuts: &[],
     },
+    // The volumes-only mini window (docs/features/MINI_MODE.md). A toggle:
+    // the same shortcut leaves the mode from the mini window.
+    CommandSpec {
+        id: CommandId("window.mini_mode"),
+        title: msgid!("Mini Mode"),
+        category: Category::Window,
+        shortcuts: &[Shortcut::primary_shift("M")],
+    },
     // Help
     CommandSpec {
         id: CommandId("help.github"),

@@ -707,7 +707,26 @@ pub(crate) fn folder_size_cached(
     db: Option<&Arc<Mutex<MetadataDb>>>,
     cancel: &AtomicBool,
 ) -> crate::entry_info::KnownSize {
-    use crate::entry_info::KnownSize;
+    // The user asked for this number: full speed. A cancelled walk has no
+    // usable sum.
+    let totals = folder_totals_cached(path, db, cancel, false).unwrap_or_default();
+    crate::entry_info::KnownSize {
+        apparent: totals.apparent,
+        allocated: totals.allocated,
+    }
+}
+
+/// A folder's recursive size and item counts, by the same cache contract
+/// as [`folder_size_cached`]: the cached row while it is valid, a walk
+/// written through otherwise, subtotals included. `background` selects
+/// ambient pacing for a figure nobody is waiting on. `None` when `cancel`
+/// fired before the walk finished. Runs on the caller's background thread.
+pub(crate) fn folder_totals_cached(
+    path: &std::path::Path,
+    db: Option<&Arc<Mutex<MetadataDb>>>,
+    cancel: &AtomicBool,
+    background: bool,
+) -> Option<SubtreeTotals> {
     let mtime_unix = std::fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
@@ -722,27 +741,20 @@ pub(crate) fn folder_size_cached(
                     rec.mtime_unix == mtime_unix
                         && now_unix().saturating_sub(rec.computed_at_unix) < ttl_secs()
                 }) {
-                    return KnownSize {
+                    return Some(SubtreeTotals {
                         apparent: rec.size,
                         allocated,
-                    };
+                        files: rec.file_count,
+                        dirs: rec.dir_count,
+                    });
                 }
             }
         }
     }
-    // The user asked for this number: full speed. Same write-through as
-    // the file-list worker (one cache, one invalidation path), subtotals
-    // included. A cancelled walk has no usable sum.
-    measure_folder(path, mtime_unix, db, cancel, false, false, SUBTOTALS).map_or(
-        KnownSize {
-            apparent: 0,
-            allocated: 0,
-        },
-        |measured| KnownSize {
-            apparent: measured.totals.apparent,
-            allocated: measured.totals.allocated,
-        },
-    )
+    // Same write-through as the file-list worker (one cache, one
+    // invalidation path).
+    measure_folder(path, mtime_unix, db, cancel, false, background, SUBTOTALS)
+        .map(|measured| measured.totals)
 }
 
 fn now_unix() -> i64 {

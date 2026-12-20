@@ -799,6 +799,7 @@ async fn refresh_volumes(cx: &mut gpui::AsyncApp) {
                 });
             }
         }
+        crate::mini::volumes_changed(cx);
     });
 }
 
@@ -867,6 +868,7 @@ pub fn start_power_watch(cx: &mut App) {
                             shell.update(cx, |this, cx| this.reload_dir_tabs(cx));
                         }
                     }
+                    crate::mini::volumes_changed(cx);
                     // WSL services/distributions may have stopped or started
                     // while the machine slept. Refresh the small cached root
                     // list off-thread; local filesystem rows are untouched.

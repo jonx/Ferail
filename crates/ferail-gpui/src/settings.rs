@@ -315,6 +315,14 @@ fn persist_ui_scale(value: f32) {
     });
 }
 
+fn persist_mini_text_scale(value: f32) {
+    let existing = app_state::load();
+    app_state::save(&AppState {
+        mini_text_scale: Some(value.clamp(0.6, 1.5)),
+        ..existing
+    });
+}
+
 fn persist_search_engine(value: &str) {
     let existing = app_state::load();
     app_state::save(&AppState {
@@ -2702,6 +2710,20 @@ fn layout_page() -> SettingPage {
             &[],
             || format!("{:.2}", app_state::load().ui_scale.unwrap_or(1.0)),
             |v| persist_ui_scale(v.parse().unwrap_or(1.0)),
+        )))
+        .group(SettingGroup::new().title(tr!("Mini Mode")).item(dropdown_setting(
+            tr!("Text size"),
+            tr!("Size of the text in the Mini Mode window, relative to the interface. The window resizes to fit."),
+            &[
+                ("0.70", msgid!("Extra small (70%)")),
+                ("0.85", msgid!("Small (85%)")),
+                ("1.00", msgid!("Default (100%)")),
+                ("1.15", msgid!("Medium (115%)")),
+                ("1.30", msgid!("Large (130%)")),
+            ],
+            &[],
+            || format!("{:.2}", app_state::load().mini_text_scale.unwrap_or(1.0)),
+            |v| persist_mini_text_scale(v.parse().unwrap_or(1.0)),
         )))
         .group(SettingGroup::new().title(tr!("Viewer")).item(dropdown_setting(
             tr!("Default zoom"),

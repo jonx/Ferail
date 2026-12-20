@@ -73,6 +73,8 @@ keep the UI off the I/O path.
   file-type handlers, what ships, and a *study* for user-defined custom tools.
 - [DOCK.md](DOCK.md): parking the window against a screen edge as an
   auto-hiding drawer.
+- [MINI_MODE.md](MINI_MODE.md): Ferail reduced to one small window listing
+  the volumes and their free space.
 
 ## Panels and tools
 

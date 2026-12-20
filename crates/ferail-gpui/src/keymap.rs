@@ -323,6 +323,12 @@ fn install_binding(cx: &mut App, id: CommandId, kb_str: &str) -> bool {
         "view.compare_folders" => bind!(crate::shell::CompareFolders, ctx),
         "window.prev_tab" => bind!(PrevTab, ctx),
         "window.close_window" => bind!(CloseWindow, ctx),
+        // No context: the toggle has to reach the mini window too, which
+        // is not a Shell. `boot` handles the action at App level.
+        "window.mini_mode" => {
+            cx.bind_keys([KeyBinding::new(kb_str, crate::mini::ToggleMiniMode, None)]);
+            true
+        }
 
         // -- File: open in new tab -------------------------------
         "file.open_in_new_tab" => bind!(OpenInNewTab, ctx),

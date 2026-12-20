@@ -22,6 +22,7 @@ that rule.
 - [Icon grid - the same folder, visual](#icon-grid---the-same-folder-visual)
 - [Media viewer - compare files like frames](#media-viewer---compare-files-like-frames)
 - [Disk Usage - see the bytes, act on them, share the picture](#disk-usage---see-the-bytes-act-on-them-share-the-picture)
+- [Mini Mode - the volumes, and nothing else](#mini-mode---the-volumes-and-nothing-else)
 - [Exact duplicates and similar images - built in, private](#exact-duplicates-and-similar-images---built-in-private)
 - [Bulk rename - regex power with a live preview](#bulk-rename---regex-power-with-a-live-preview)
 - [Search - streaming results, Spotlight-backed](#search---streaming-results-spotlight-backed)
@@ -193,6 +194,19 @@ keyboard support. And when you want to *show* someone: **Export as
 HTML** renders the exact same treemap as a self-contained snippet
 (no JavaScript) you can paste into any document, wiki, or web page.
 ([disk usage](features/DISK_USAGE.md))
+
+## Mini Mode - the volumes, and nothing else
+
+![Mini Mode](images/tour-mini-mode.png)
+
+`Cmd+Shift+M` folds Ferail into one small window you park anywhere: every
+mounted volume with an eject button and a capacity bar that carries the
+figures (free space, percentage used, total size) and changes colour as the
+volume fills. Drop folders on it to keep them as shortcuts. Right-click a
+line for its actions, double-click it to come back with it open in a tab,
+or press the last button of its header to get your windows back exactly as
+you left them.
+([mini mode](features/MINI_MODE.md))
 
 ## Exact duplicates and similar images - built in, private
 

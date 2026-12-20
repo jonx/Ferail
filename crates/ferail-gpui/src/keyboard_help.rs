@@ -103,6 +103,7 @@ fn action_for_command(id: ferail_core::commands::CommandId) -> Option<Box<dyn gp
         "window.prev_tab" => Box::new(PrevTab),
         "window.bring_all_to_front" => Box::new(crate::boot::BringAllToFront),
         "window.new_window" => Box::new(crate::boot::NewWindow),
+        "window.mini_mode" => Box::new(crate::mini::ToggleMiniMode),
         "app.about" => Box::new(crate::boot::OpenAbout),
         "app.check_updates" => Box::new(crate::boot::CheckForUpdates),
         "help.github" => Box::new(crate::boot::OpenProjectPage),

@@ -242,6 +242,7 @@ marks paths that resolve from `gpui-component-assets`; everything else is local.
 | Add favorite (Favorites section +) | `icons/nav/plus.svg` ↑ | In-house Lucide `plus` (local 1.75) | favorites_section.rs header |
 | Sort (asc/desc) | `icons/sort-ascending.svg` / `sort-descending.svg` ↑ | Lucide | render.rs:1407 |
 | Show Desktop | `icons/nav/show-desktop.svg` | In-house (corner-arrows) | render.rs:1562 |
+| Mini Mode | `icons/picture-in-picture-2.svg` | **In-house** Lucide `picture-in-picture-2` (house style, stroke 1.75): a small window in the corner of a large one | render.rs `title_bar` |
 | New Folder | `icons/nav/folder.svg` | Lucide `folder` (1.75) | render.rs:1575 |
 | Compare Folders (split view toggle) | `icons/compare-folders.svg` | **In-house** Lucide `git-compare-arrows` (house style, stroke 1.75). The spare pool has no compare glyph. | render.rs toolbar, beside Split |
 | Compare Folders: copy missing and newer to the right / left / bottom / top pane | `icons/arrow-right.svg` / `arrow-left.svg` / `arrow-down.svg` / `arrow-up.svg` ↑ | Lucide, from the spare upstream pool. One verb, four directions. Plain arrows, where Back and Forward are chevrons. | render.rs toolbar, beside Compare Folders |
@@ -342,6 +343,17 @@ table's icon set. The one addition is the tree disclosure caret on folder rows.
 | Surface | Icon path | Origin |
 | --- | --- | --- |
 | Sidebar section and duplicate-group triangle (collapsed / expanded) | `icons/nav/disclosure-right.svg` / `icons/nav/disclosure-down.svg` | **In-house** filled triangles (`fill="currentColor"`, no stroke). A state affordance, not a command. Drawn as SVG because the `▸` / `▾` text glyphs are missing from the font bundled on AROS. |
+
+### Mini Mode window ([mini.rs](../../crates/ferail-gpui/src/mini.rs))
+
+| Command | Icon path | Origin |
+| --- | --- | --- |
+| Stay on Top (toggle) | `icons/layers.svg` | **In-house** Lucide `layers-2` (house style, stroke 1.75): a full sheet over a partly covered one, "the layer in front". The default upstream bundle has no stacking glyph. |
+| Exit Mini Mode | `icons/maximize-2.svg` | **In-house** Lucide `maximize-2` (house style, stroke 1.75): one diagonal, an arrow at each end, "back to full size". Two arrows and not four, because Show Desktop's four corner arrows sit two buttons away. Distinct from `maximize.svg`, which stands for pop-out and fullscreen. |
+| Show Desktop | `icons/nav/show-desktop.svg` | The toolbar's Show Desktop glyph: same command. |
+| Eject | `icons/nav/eject.svg` | The sidebar's eject glyph: same command. |
+| Volume rows | `icons/nav/drive.svg` / `icons/network.svg` | The sidebar's volume glyphs. |
+| Shortcut rows | `icons/nav/folder.svg` | The sidebar's folder glyph. |
 
 ### Disk Usage window ([disk_usage.rs](../../crates/ferail-gpui/src/disk_usage.rs))
 

@@ -125,6 +125,12 @@ Net-new, but each sits on plumbing that already exists.
 
 ## File list, sidebar and navigation
 
+- **Mini Mode follow-ups.** ([MINI_MODE.md](docs/features/MINI_MODE.md))
+  Restoring the mode at launch when the app quit in it; keyboard navigation of the rows; reordering the shortcuts by drag; and
+  a hands-on pass of
+  the parts no automated run covers: dragging and the saved position across
+  two displays, dropping folders from the system file manager, eject and
+  its "in use by" line, Stay on Top over a full-screen app.
 - Finish the hover/focus/selected-state consistency audit. The app carries a
   `ferail_design` token set that is dead for colour while every surface pulls
   ad hoc from the gpui-component theme plus `selection_colors`, giving five
@@ -486,6 +492,12 @@ Net-new, but each sits on plumbing that already exists.
 
 ## Cross-platform
 
+- **Mini Mode off macOS.** ([MINI_MODE.md](docs/features/MINI_MODE.md))
+  The Windows path (hiding the file windows with `ShowWindow`, the
+  frameless window drag, growing the window downward for the action list)
+  has never been run, and Linux and AROS fall back to minimizing the file
+  windows. Run each, then confirm the saved position lands on the right
+  monitor with a mixed-DPI pair.
 - **Filename display-convention parity.** macOS landed: an on-disk `:` shows as
   `/` and a typed `/` stores `:`, matching Finder, through
   `ferail_fs_native::paths::{display_leaf,on_disk_leaf}`. Remaining on the same

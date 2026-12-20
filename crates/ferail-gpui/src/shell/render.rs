@@ -2814,6 +2814,7 @@ impl Shell {
         const W_VIEW: f32 = 102.0; // list / grid / flat switcher, never folds
         const W_SORT: f32 = 34.0;
         const W_DESKTOP: f32 = 34.0;
+        const W_MINI: f32 = 34.0;
         const W_NEW_REFRESH: f32 = 68.0;
         const W_SPLIT: f32 = 34.0;
         const W_DOCK: f32 = 34.0;
@@ -2834,6 +2835,9 @@ impl Shell {
         let tiers = [
             if is_grid { W_SIZE_BAR } else { 0.0 },
             if has_dock { W_DOCK } else { 0.0 },
+            // Mini Mode stays in the "…" menu, so its button is cheap to
+            // fold.
+            W_MINI,
             if show_desktop_available {
                 W_DESKTOP
             } else {
@@ -2850,7 +2854,7 @@ impl Shell {
             W_NEW_REFRESH,
         ];
         let mut need = W_BASE + W_VIEW + tiers.iter().sum::<f32>();
-        let mut hide = [false; 7];
+        let mut hide = [false; 8];
         // No `W_MENU` term as the viewer has: this toolbar's "…" is always
         // present, so folding never has to make room for it.
         for (i, w) in tiers.iter().enumerate() {
@@ -2863,6 +2867,7 @@ impl Shell {
         let [
             hide_size_bar,
             hide_dock,
+            hide_mini,
             hide_desktop,
             hide_size_steps,
             hide_sort,
@@ -3386,6 +3391,23 @@ impl Shell {
                             this.on_show_desktop(&ShowDesktop, window, cx);
                         }))
                 }))
+                // Mini Mode: right of Show Desktop, the other way to get
+                // the file windows out of the way.
+                .children((!hide_mini).then(|| {
+                    Button::new("toolbar-mini-mode")
+                        .small()
+                        .ghost()
+                        .icon(gpui_component::Icon::empty().path("icons/picture-in-picture-2.svg"))
+                        .tooltip_with_action(
+                            tr!("Mini Mode"),
+                            &crate::mini::ToggleMiniMode,
+                            Some(SHELL_CONTEXT),
+                        )
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(|_, _, cx| crate::mini::toggle(cx))
+                }))
                 .children((!hide_new_refresh).then(|| {
                     Button::new("toolbar-new-folder")
                         .small()
@@ -3845,6 +3867,11 @@ impl Shell {
                                     .menu(
                                         tr!("Find Similar Images\u{2026}"),
                                         Box::new(FindSimilarImages),
+                                    )
+                                    .separator()
+                                    .menu(
+                                        tr!("Mini Mode"),
+                                        Box::new(crate::mini::ToggleMiniMode),
                                     )
                                     .separator()
                                     // Shift-click widens the copy to subfolder

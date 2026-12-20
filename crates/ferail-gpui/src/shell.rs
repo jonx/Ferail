@@ -54,6 +54,7 @@ mod dupe_panel;
 mod dupes;
 mod file_ops;
 pub(crate) use file_ops::ExtractMode;
+pub(crate) use file_ops::{EjectFailure, eject_attempt};
 pub(crate) use file_ops::inline_name_selection_end as name_selection_end;
 pub use file_ops::ArchiveOpSettled;
 pub(crate) use file_ops::pick_destination_folder;
@@ -1740,7 +1741,7 @@ pub fn reveal_path_in_app(cx: &mut App, path: PathBuf) {
         // A filesystem root (or a bare relative leaf): open it directly.
         _ => (path.clone(), Vec::new()),
     };
-    open_in_app(cx, dir, names);
+    open_in_app(cx, dir, names, None);
 }
 
 /// Return from an auxiliary editor to the exact Shell/tab it was opened
@@ -1785,10 +1786,23 @@ pub fn reselect_path_in_origin(
 /// window), but lands *inside* the folder instead of selecting it in
 /// its parent.
 pub fn open_dir_in_app(cx: &mut App, dir: PathBuf) {
-    open_in_app(cx, dir, Vec::new());
+    open_in_app(cx, dir, Vec::new(), None);
 }
 
-fn open_in_app(cx: &mut App, dir: PathBuf, names: Vec<String>) {
+/// [`open_dir_in_app`], then run `after` on the Shell that took the new
+/// tab: the Mini Mode window's "Disk Usage" opens the volume and starts
+/// the scan on it.
+pub fn open_dir_in_app_then(
+    cx: &mut App,
+    dir: PathBuf,
+    after: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) {
+    open_in_app(cx, dir, Vec::new(), Some(Box::new(after)));
+}
+
+type AfterOpen = Box<dyn FnOnce(&mut Shell, &mut Window, &mut Context<Shell>)>;
+
+fn open_in_app(cx: &mut App, dir: PathBuf, names: Vec<String>, mut after: Option<AfterOpen>) {
     // Prefer an existing Shell window: new tab there, then raise it. The
     // windows list also holds Settings/viewer Roots: the downcast skips
     // them.
@@ -1803,6 +1817,9 @@ fn open_in_app(cx: &mut App, dir: PathBuf, names: Vec<String>) {
                 };
                 shell.update(cx, |s, cx| {
                     s.reveal_in_new_tab(dir.clone(), names.clone(), window, cx);
+                    if let Some(after) = after.take() {
+                        after(s, window, cx);
+                    }
                 });
                 window.activate_window();
                 true
@@ -1826,6 +1843,9 @@ fn open_in_app(cx: &mut App, dir: PathBuf, names: Vec<String>) {
             shell.load_path(dir.clone(), cx);
             if !names.is_empty() {
                 shell.active_tab_mut().pending_select_names = names.clone();
+            }
+            if let Some(after) = after.take() {
+                after(shell, window, cx);
             }
         });
         cx.new(|cx| gpui_component::Root::new(view, window, cx))
