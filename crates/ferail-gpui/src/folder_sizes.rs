@@ -52,7 +52,7 @@ use std::time::{Duration, Instant};
 use ferail_core::{EntryKind, NodeId};
 use ferail_fs_native::{
     KnownSubtotal, NativeFs, SubtreeTotals, SubtreeWalkOptions, folder_contents_summary,
-    humanize_bytes, recursive_totals_incremental,
+    recursive_totals_incremental, size_label,
 };
 use ferail_meta::{FolderSizeRecord, MetadataDb};
 use gpui::Entity;
@@ -172,6 +172,8 @@ struct SizeRow {
     row_ix: usize,
     node: NodeId,
     size: u64,
+    /// What the same files take on disk.
+    allocated: u64,
     file_count: u64,
     dir_count: u64,
 }
@@ -419,16 +421,21 @@ fn run_worker(
                 guard.get_folder_size(&path_str).ok().flatten()
             })
         };
-        match cached {
-            Some(rec)
-                if rec.mtime_unix == seed.mtime_unix
-                    && now.saturating_sub(rec.computed_at_unix) < ttl_secs() =>
-            {
+        // A row from before the allocation was kept is measured again.
+        let hit = cached.and_then(|rec| {
+            let allocated = rec.allocated?;
+            (rec.mtime_unix == seed.mtime_unix
+                && now.saturating_sub(rec.computed_at_unix) < ttl_secs())
+            .then_some((rec, allocated))
+        });
+        match hit {
+            Some((rec, allocated)) => {
                 hit_count += 1;
                 hit_batch.push(SizeRow {
                     row_ix: seed.row_ix,
                     node: seed.node,
                     size: rec.size,
+                    allocated,
                     file_count: rec.file_count,
                     dir_count: rec.dir_count,
                 });
@@ -439,7 +446,7 @@ fn run_worker(
                     hit_batch.reserve(SIZE_ROWS_PER_BATCH);
                 }
             }
-            _ => misses.push(seed),
+            None => misses.push(seed),
         }
     }
     // The one line that tells you whether the cache is doing its job:
@@ -484,14 +491,15 @@ fn run_worker(
         subtotals_cached += measured.subtotals_cached;
         let SubtreeTotals {
             apparent: size,
+            allocated,
             files,
             dirs,
-            ..
         } = measured.totals;
         ready.push(SizeRow {
             row_ix: seed.row_ix,
             node: seed.node,
             size,
+            allocated,
             file_count: files,
             dir_count: dirs,
         });
@@ -572,14 +580,15 @@ fn measure_folder(
     };
     let known = |dir: &std::path::Path, dir_mtime: i64| {
         let rec = cached.get(&key(dir))?;
+        // A row from before the allocation was kept cannot stand in for
+        // a read: the walk would sum a wrong figure on disk.
+        let allocated = rec.allocated?;
         (rec.mtime_unix == dir_mtime
             && now.saturating_sub(rec.computed_at_unix) < ttl_secs())
             .then_some(KnownSubtotal {
-                // The cache keeps the logical size only, which is the only
-                // axis the Size column reads.
                 totals: SubtreeTotals {
                     apparent: rec.size,
-                    allocated: 0,
+                    allocated,
                     files: rec.file_count,
                     dirs: rec.dir_count,
                 },
@@ -610,6 +619,7 @@ fn measure_folder(
             file_count: walk.totals.files,
             dir_count: walk.totals.dirs,
             composable: walk.composable,
+            allocated: Some(walk.totals.allocated),
         });
     }
     rows.extend(walk.subtotals.iter().map(|sub| FolderSizeRecord {
@@ -620,6 +630,7 @@ fn measure_folder(
         file_count: sub.totals.files,
         dir_count: sub.totals.dirs,
         composable: true,
+        allocated: Some(sub.totals.allocated),
     }));
     if let Some(db) = db {
         if let Ok(guard) = db.lock() {
@@ -669,12 +680,13 @@ fn apply_batch(delegate: &mut FileListDelegate, batch: Vec<SizeRow>) {
         };
         if let Some(e) = row_ix.and_then(|index| delegate.entries.get_mut(index)) {
             e.size = row.size;
+            e.allocated = row.allocated;
             // "0 B" on an empty folder reads like a measurement
             // error; Finder-style "--" reads as "nothing in here".
             e.display_size = if row.size == 0 {
                 "--".into()
             } else {
-                humanize_bytes(row.size).into()
+                size_label(row.size, row.allocated).into()
             };
             e.display_description = folder_contents_summary(row.file_count, row.dir_count).into();
         }
@@ -689,12 +701,13 @@ fn apply_batch(delegate: &mut FileListDelegate, batch: Vec<SizeRow>) {
 /// otherwise the folder is walked and the result written through, so
 /// the file list and Get Info share one source of truth (and one
 /// invalidation path). Runs on the caller's background thread. A
-/// cancelled walk returns 0, which the caller must not show.
+/// cancelled walk returns zeros, which the caller must not show.
 pub(crate) fn folder_size_cached(
     path: &std::path::Path,
     db: Option<&Arc<Mutex<MetadataDb>>>,
     cancel: &AtomicBool,
-) -> u64 {
+) -> crate::entry_info::KnownSize {
+    use crate::entry_info::KnownSize;
     let mtime_unix = std::fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
@@ -705,10 +718,14 @@ pub(crate) fn folder_size_cached(
     if let Some(db) = db {
         if let Ok(guard) = db.lock() {
             if let Ok(Some(rec)) = guard.get_folder_size(&path_str) {
-                if rec.mtime_unix == mtime_unix
-                    && now_unix().saturating_sub(rec.computed_at_unix) < ttl_secs()
-                {
-                    return rec.size;
+                if let Some(allocated) = rec.allocated.filter(|_| {
+                    rec.mtime_unix == mtime_unix
+                        && now_unix().saturating_sub(rec.computed_at_unix) < ttl_secs()
+                }) {
+                    return KnownSize {
+                        apparent: rec.size,
+                        allocated,
+                    };
                 }
             }
         }
@@ -716,9 +733,16 @@ pub(crate) fn folder_size_cached(
     // The user asked for this number: full speed. Same write-through as
     // the file-list worker (one cache, one invalidation path), subtotals
     // included. A cancelled walk has no usable sum.
-    measure_folder(path, mtime_unix, db, cancel, false, false, SUBTOTALS)
-        .map(|measured| measured.totals.apparent)
-        .unwrap_or(0)
+    measure_folder(path, mtime_unix, db, cancel, false, false, SUBTOTALS).map_or(
+        KnownSize {
+            apparent: 0,
+            allocated: 0,
+        },
+        |measured| KnownSize {
+            apparent: measured.totals.apparent,
+            allocated: measured.totals.allocated,
+        },
+    )
 }
 
 fn now_unix() -> i64 {
@@ -751,6 +775,7 @@ mod tests {
                     file_count: 1,
                     dir_count: 0,
                     composable: false,
+                    allocated: Some(0),
                 })
                 .unwrap();
             seeds.push(SizeSeed {

@@ -174,6 +174,7 @@ pub fn synthetic_entry(name: &str, size: u64) -> FileEntry {
         name_has_hazards: false,
         kind: EntryKind::File,
         size,
+        allocated: size,
         mtime_unix: 0,
         display_size: ferail_fs_native::humanize_bytes(size).into(),
         display_kind: ferail_core::empty_entry_text(),
@@ -350,7 +351,7 @@ impl PreviewPanel {
         path: PathBuf,
         name: String,
         target: ferail_core::entry_info::InfoTarget,
-        known_size: Option<u64>,
+        known_size: Option<crate::entry_info::KnownSize>,
         cx: &mut Context<Self>,
     ) -> Entity<crate::entry_info::EntryInfoView> {
         match &self.preview_info {
@@ -577,11 +578,7 @@ impl PreviewPanel {
                 };
                 // Hand the folder's already-computed recursive size (from the
                 // Size column) to Get Info so it reuses it, not rescans.
-                let known_size = if matches!(entry.kind, EntryKind::Directory) && entry.size > 0 {
-                    Some(entry.size)
-                } else {
-                    None
-                };
+                let known_size = crate::entry_info::KnownSize::of_folder(&entry);
                 let info_view = self.sync_info(
                     full_path.clone(),
                     entry.name.to_string(),

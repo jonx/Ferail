@@ -95,11 +95,7 @@ pub fn subtree_bytes(tree: &DiskUsageTree, id: NodeId, mode: SizeMode) -> u64 {
     tree.nodes.get(&id).map_or(0, |node| match mode {
         SizeMode::Apparent => node.size_bytes.saturating_add(node.descendant_size_bytes),
         SizeMode::Allocated => {
-            let own = if node.allocated_bytes > 0 {
-                node.allocated_bytes
-            } else {
-                node.size_bytes
-            };
+            let own = node.own_allocated();
             own.saturating_add(node.descendant_effective_allocated_bytes)
         }
     })
@@ -240,13 +236,7 @@ where
 fn node_size(node: &crate::model::DiskUsageNode, mode: SizeMode) -> u64 {
     match mode {
         SizeMode::Apparent => node.size_bytes,
-        SizeMode::Allocated => {
-            if node.allocated_bytes > 0 {
-                node.allocated_bytes
-            } else {
-                node.size_bytes
-            }
-        }
+        SizeMode::Allocated => node.own_allocated(),
     }
 }
 
@@ -262,15 +252,8 @@ fn build_inner(
         Some(n) => {
             let size = match mode {
                 SizeMode::Apparent => n.size_bytes,
-                // Fall back to apparent when allocated wasn't reported
-                // (non-macOS or pre-iter-7 fact streams).
-                SizeMode::Allocated => {
-                    if n.allocated_bytes > 0 {
-                        n.allocated_bytes
-                    } else {
-                        n.size_bytes
-                    }
-                }
+                // The apparent size where no allocation was reported.
+                SizeMode::Allocated => n.own_allocated(),
             };
             (size, n.scan_state, n.kind, n.file_category, n.mtime)
         }

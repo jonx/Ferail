@@ -1920,6 +1920,7 @@
     },
     "{n} verified OK": "{n} vérifiés OK",
     "{old} → {new}: an item with that name already exists": "{old} → {new} : un élément portant ce nom existe déjà",
+    "{on_disk} ({apparent} virtual)": "{on_disk} ({apparent} virtuels)",
     "{operation} failed: NotFound. The folder may have moved, been deleted, or been unmounted. Refresh the parent location and try again.": "Échec de {operation} : NotFound. Le dossier a peut-être été déplacé, supprimé ou démonté. Actualisez l'emplacement parent et réessayez.",
     "{operation} failed: PermissionDenied. Grant Ferail access to this location or run with sufficient permissions, then try again.": "Échec de {operation} : autorisation refusée. Accordez à Ferail l'accès à cet emplacement ou exécutez-le avec les autorisations suffisantes, puis réessayez.",
     "{operation} failed: {detail}": "Échec de {operation} : {detail}",

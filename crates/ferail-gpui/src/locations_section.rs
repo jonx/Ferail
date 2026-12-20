@@ -24,6 +24,7 @@ use gpui_component::sidebar::SidebarItem;
 use gpui_component::{ActiveTheme, Collapsible, h_flex, v_flex};
 
 use crate::shell::Shell;
+use crate::tree::SidebarRowMetrics as _;
 use crate::text::{IconScale, TextScale};
 use ferail_core::platform_locations::{PathBackedRootState, PlatformRootId};
 use ferail_fs_native::CloudState;
@@ -333,6 +334,7 @@ fn render_windows_namespace_row(
     collapsed: bool,
     cx: &App,
 ) -> AnyElement {
+    let slot = crate::file_list::list_icon_slot(cx);
     let theme = cx.theme();
     let label: SharedString = crate::private_mode::present_label(label.as_ref()).into();
     let tooltip = label.clone();
@@ -342,7 +344,8 @@ fn render_windows_namespace_row(
             format!("windows-namespace-row-{index}").into(),
         ))
         .w_full()
-        .h_9()
+        .when(collapsed, |this| this.h_9())
+        .when(!collapsed, |this| this.h(crate::file_list::list_row_height()))
         .when(collapsed, |this| this.justify_center())
         .when(!collapsed, |this| this.px_2().gap_2())
         .items_center()
@@ -353,7 +356,7 @@ fn render_windows_namespace_row(
         .child(
             gpui::svg()
                 .path(icon)
-                .icon_px(icon_px)
+                .sidebar_icon(collapsed, icon_px, slot)
                 .text_color(theme.sidebar_foreground)
                 .flex_shrink_0(),
         )
@@ -392,6 +395,7 @@ fn render_platform_location_row(
     collapsed: bool,
     cx: &App,
 ) -> AnyElement {
+    let slot = crate::file_list::list_icon_slot(cx);
     let theme = cx.theme();
     let PlatformLocationRow {
         id,
@@ -419,7 +423,8 @@ fn render_platform_location_row(
             format!("platform-location-row-{index}").into(),
         ))
         .w_full()
-        .h_9()
+        .when(collapsed, |this| this.h_9())
+        .when(!collapsed, |this| this.h(crate::file_list::list_row_height()))
         .when(collapsed, |this| this.justify_center())
         .when(!collapsed, |this| this.px_2().gap_2())
         .items_center()
@@ -436,7 +441,7 @@ fn render_platform_location_row(
         .child(
             gpui::svg()
                 .path("icons/nav/drive.svg")
-                .icon_px(icon_px)
+                .sidebar_icon(collapsed, icon_px, slot)
                 .text_color(if is_active {
                     theme.sidebar_accent_foreground
                 } else {
@@ -510,6 +515,7 @@ fn render_location_row(
     // own guard: re-enter it so an icon cache miss returns the placeholder
     // instead of a synchronous NSWorkspace fetch (parity with tree.rs).
     let _render_guard = ferail_core::path_guard::enter_render();
+    let slot = crate::file_list::list_icon_slot(cx);
     let theme = cx.theme();
     let LocationRow {
         node_id,
@@ -537,9 +543,10 @@ fn render_location_row(
     let mut element = h_flex()
         .id(ElementId::Name(format!("location-row-{index}").into()))
         .w_full()
-        // 36 DIPs: the height gpui-component's SidebarMenuItem gave these
-        // rows, kept so replacing the widget changes no sidebar metrics.
-        .h_9()
+        // A list row tall on the expanded sidebar (see
+        // `tree::SidebarRowMetrics`); 36 DIPs on the icon rail.
+        .when(collapsed, |this| this.h_9())
+        .when(!collapsed, |this| this.h(crate::file_list::list_row_height()))
         .when(collapsed, |this| this.justify_center())
         .when(!collapsed, |this| this.px_2().gap_2())
         .items_center()
@@ -556,7 +563,7 @@ fn render_location_row(
         .child(
             gpui::svg()
                 .path(icon)
-                .icon_px(icon_px)
+                .sidebar_icon(collapsed, icon_px, slot)
                 .text_color(if is_active {
                     theme.sidebar_accent_foreground
                 } else {

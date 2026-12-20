@@ -1217,6 +1217,7 @@ mod flat_path_store_tests {
             name_has_hazards: false,
             kind: EntryKind::File,
             size: 42,
+            allocated: 42,
             mtime_unix: 1,
             display_size: "42 B".into(),
             display_kind: "TXT".into(),
@@ -1743,7 +1744,7 @@ impl FileListDelegate {
                     _ => None,
                 };
                 let numeric = match col {
-                    SortColumn::Size => i128::from(e.size),
+                    SortColumn::Size => i128::from(e.shown_size()),
                     SortColumn::Modified => i128::from(e.mtime_unix),
                     SortColumn::AntTrail => {
                         (self
@@ -3424,7 +3425,7 @@ impl TableDelegate for FileListDelegate {
                 // thumbnails read at a glance and folder icons / icon
                 // fallbacks stay vertically aligned with them.
                 let thumbs_on = show_thumbnails(cx);
-                let slot = if thumbs_on { 24.0 } else { 18.0 };
+                let slot = list_icon_slot(cx);
                 let icon_wrapper: gpui::AnyElement = match entry.kind {
                     EntryKind::Directory => {
                         let icon = self.icons.borrow_mut().icon_for(entry, &path);
@@ -3671,20 +3672,43 @@ impl TableDelegate for FileListDelegate {
                     })
                     .into_any_element()
             }
-            "size" => div()
-                .text_scale_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(SharedString::from(
-                    if crate::private_mode::enabled() && entry.size > 0 {
-                        ferail_fs_native::humanize_bytes(crate::private_mode::present_bytes(
-                            entry.id.as_raw(),
-                            entry.size,
-                        ))
-                    } else {
-                        entry.display_size.to_string()
-                    },
-                ))
-                .into_any_element(),
+            "size" => {
+                if crate::private_mode::enabled() && entry.size > 0 {
+                    return div()
+                        .text_scale_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(SharedString::from(ferail_fs_native::humanize_bytes(
+                            crate::private_mode::present_bytes(
+                                entry.id.as_raw(),
+                                entry.shown_size(),
+                            ),
+                        )))
+                        .into_any_element();
+                }
+                // A file that takes notably less room than its content
+                // reads "97.0 MB (16.0 GB virtual)": the room taken first,
+                // the content length after it in a fainter tone, so a
+                // narrow column still shows the number that matters.
+                let label = entry.display_size.as_ref();
+                let (on_disk, virtual_part) = match label.find(" (") {
+                    Some(split) if entry.shown_size() != entry.size => label.split_at(split),
+                    _ => (label, ""),
+                };
+                gpui_component::h_flex()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_scale_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(SharedString::from(on_disk.to_string()))
+                    .when(!virtual_part.is_empty(), |cell| {
+                        cell.child(
+                            div()
+                                .text_color(cx.theme().muted_foreground.opacity(0.6))
+                                .child(SharedString::from(virtual_part.to_string())),
+                        )
+                    })
+                    .into_any_element()
+            }
             // Unified Format column: replaces the old Kind + Magic
             // duplication. The trailing indicator grades how the
             // extension and the content-detected type relate: a red
@@ -4716,6 +4740,24 @@ pub fn spawn_open_with_warm(
     .detach();
 }
 
+/// Size of the file list's table (`DataTable::small` in the shell). The
+/// sidebar tree takes its row height from it, so the two panes show the
+/// same density side by side.
+pub(crate) const LIST_TABLE_SIZE: gpui_component::Size = gpui_component::Size::Small;
+
+/// Height of one list row: see [`LIST_TABLE_SIZE`].
+pub(crate) fn list_row_height() -> Pixels {
+    LIST_TABLE_SIZE.table_row_height()
+}
+
+/// Side of the icon slot in a list row, in pixels. With thumbnails on, the
+/// whole listing uses a slightly larger uniform slot so real-content
+/// thumbnails read at a glance and folder icons stay aligned with them.
+/// The sidebar tree uses the same slot.
+pub(crate) fn list_icon_slot(cx: &App) -> f32 {
+    if show_thumbnails(cx) { 24.0 } else { 18.0 }
+}
+
 /// How much of a selection carries one tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TagGroup {
@@ -5073,8 +5115,9 @@ fn default_columns() -> Vec<Column> {
         // (`FileListDelegate::set_git_available`). Narrow, since a cell
         // holds one letter or a dot.
         Column::new("git", column_title("git")).width(COLUMN_WIDTH_MIN),
+        // Wide enough for "97.0 MB (16.0 GB virtual)" on a sparse file.
         Column::new("size", column_title("size"))
-            .width(100.0)
+            .width(170.0)
             .sortable(),
         Column::new("format", column_title("format"))
             .width(220.0)
@@ -5258,11 +5301,11 @@ pub fn sort_in_place(entries: &mut [ferail_core::FileEntry], col: SortColumn, as
             entries.sort_by_cached_key(|e| (non_dir(e), Reverse(name_key(e)), e.id.as_raw()));
         }
         (SortColumn::Size, true) => {
-            entries.sort_by_cached_key(|e| (non_dir(e), e.size, name_key(e), e.id.as_raw()));
+            entries.sort_by_cached_key(|e| (non_dir(e), e.shown_size(), name_key(e), e.id.as_raw()));
         }
         (SortColumn::Size, false) => {
             entries
-                .sort_by_cached_key(|e| (non_dir(e), Reverse(e.size), name_key(e), e.id.as_raw()));
+                .sort_by_cached_key(|e| (non_dir(e), Reverse(e.shown_size()), name_key(e), e.id.as_raw()));
         }
         (SortColumn::Format, true) => {
             entries.sort_by_cached_key(|e| {
@@ -5598,6 +5641,7 @@ mod sort_tests {
             name_has_hazards: false,
             kind,
             size,
+            allocated: size,
             mtime_unix: mtime,
             display_size: ferail_core::empty_entry_text(),
             display_kind: ferail_core::empty_entry_text(),
@@ -5782,6 +5826,7 @@ mod menu_targets_tests {
             name_has_hazards: false,
             kind,
             size: 0,
+            allocated: 0,
             mtime_unix: 0,
             display_size: ferail_core::empty_entry_text(),
             display_kind: ferail_core::empty_entry_text(),

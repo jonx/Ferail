@@ -5059,11 +5059,7 @@ impl Shell {
                         _ => InfoTarget::File,
                     };
                     // Reuse the file list's recursive folder size if known.
-                    let known_size = if matches!(target, InfoTarget::Folder) && entry.size > 0 {
-                        Some(entry.size)
-                    } else {
-                        None
-                    };
+                    let known_size = crate::entry_info::KnownSize::of_folder(&entry);
                     let name = path
                         .file_name()
                         .and_then(|s| s.to_str())

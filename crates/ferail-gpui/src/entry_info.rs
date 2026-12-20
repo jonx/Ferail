@@ -97,6 +97,33 @@ impl Drop for CascadeGuard {
     }
 }
 
+/// A folder's recursive size as the file list measured it, handed to Get
+/// Info so it is shown instead of measured again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KnownSize {
+    /// Length of the content inside.
+    pub apparent: u64,
+    /// Room the same files take on disk.
+    pub allocated: u64,
+}
+
+impl KnownSize {
+    /// The measured size of a folder row, `None` for a file or a folder
+    /// not measured yet.
+    pub fn of_folder(entry: &ferail_core::FileEntry) -> Option<Self> {
+        (matches!(entry.kind, ferail_core::EntryKind::Directory) && entry.size > 0).then_some(
+            Self {
+                apparent: entry.size,
+                allocated: entry.allocated,
+            },
+        )
+    }
+
+    fn label(&self) -> String {
+        ferail_fs_native::size_label(self.apparent, self.allocated)
+    }
+}
+
 /// Open a Get Info window for `path`. A standalone, resizable, movable OS
 /// window, not tied to the main window, so several can be open at once for
 /// different files. Opening more than one (e.g. Get Info over a selection)
@@ -108,7 +135,7 @@ pub fn open(
     path: PathBuf,
     name: String,
     target: InfoTarget,
-    known_size: Option<u64>,
+    known_size: Option<KnownSize>,
     shell: WeakEntity<Shell>,
     cx: &mut App,
 ) {
@@ -119,7 +146,7 @@ pub fn open_identified(
     path: PathBuf,
     name: String,
     target: InfoTarget,
-    known_size: Option<u64>,
+    known_size: Option<KnownSize>,
     identity: EntryInfoIdentity,
     shell: WeakEntity<Shell>,
     cx: &mut App,
@@ -131,7 +158,7 @@ fn open_impl(
     path: PathBuf,
     name: String,
     target: InfoTarget,
-    known_size: Option<u64>,
+    known_size: Option<KnownSize>,
     identity: Option<EntryInfoIdentity>,
     shell: WeakEntity<Shell>,
     cx: &mut App,
@@ -213,7 +240,7 @@ fn display_name(path: &Path, target: InfoTarget, vol_name: Option<&str>) -> Stri
 /// `known_size` is the caller's already-computed recursive size for a
 /// folder/volume (from the file list's Size column): reused so we don't
 /// rescan, shown with a refresh affordance.
-pub fn gather(path: &Path, known_size: Option<u64>) -> EntryInfo {
+pub fn gather(path: &Path, known_size: Option<KnownSize>) -> EntryInfo {
     use ferail_fs_native as fsn;
     // Routes through the per-OS shell alias so Get Info builds on every
     // platform; on macOS this *is* `ferail_shell_mac`, so behaviour is
@@ -258,12 +285,12 @@ pub fn gather(path: &Path, known_size: Option<u64>) -> EntryInfo {
     }
     match target {
         InfoTarget::File => {
-            let bytes = stat.as_ref().map(|s| s.size).unwrap_or(0);
+            let (bytes, allocated) = stat.as_ref().map_or((0, 0), |s| (s.size, s.allocated));
             general = general.row(
                 tr!("Size").to_string(),
                 InfoValue::Size(SizeValue::Known {
                     bytes,
-                    display: fsn::humanize_bytes(bytes),
+                    display: fsn::size_label(bytes, allocated),
                     refreshable: false,
                 }),
             );
@@ -272,9 +299,9 @@ pub fn gather(path: &Path, known_size: Option<u64>) -> EntryInfo {
             // Reuse the file list's recursive size when it already has one;
             // otherwise offer to compute it on demand.
             let size = match known_size {
-                Some(b) if b > 0 => SizeValue::Known {
-                    bytes: b,
-                    display: fsn::humanize_bytes(b),
+                Some(known) if known.apparent > 0 => SizeValue::Known {
+                    bytes: known.apparent,
+                    display: known.label(),
                     refreshable: true,
                 },
                 _ => SizeValue::Calculable,
@@ -637,7 +664,7 @@ pub struct EntryInfoView {
     scroll: ScrollHandle,
     /// The file list's already-computed recursive size for a folder, reused
     /// so Get Info doesn't rescan (shown with a refresh affordance).
-    known_size: Option<u64>,
+    known_size: Option<KnownSize>,
     /// Focus target for the standalone window so Esc (and key dispatch) has a
     /// home. Unused in embedded mode.
     focus_handle: FocusHandle,
@@ -658,7 +685,7 @@ impl EntryInfoView {
         path: PathBuf,
         name: String,
         target: InfoTarget,
-        known_size: Option<u64>,
+        known_size: Option<KnownSize>,
         identity: Option<EntryInfoIdentity>,
         shell: WeakEntity<Shell>,
         cascade: Option<CascadeGuard>,
@@ -676,7 +703,7 @@ impl EntryInfoView {
         path: PathBuf,
         name: String,
         target: InfoTarget,
-        known_size: Option<u64>,
+        known_size: Option<KnownSize>,
         shell: WeakEntity<Shell>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -689,7 +716,7 @@ impl EntryInfoView {
         path: PathBuf,
         name: String,
         _target: InfoTarget,
-        known_size: Option<u64>,
+        known_size: Option<KnownSize>,
         identity: Option<EntryInfoIdentity>,
         shell: WeakEntity<Shell>,
         embedded: bool,
@@ -723,7 +750,7 @@ impl EntryInfoView {
         &mut self,
         path: PathBuf,
         name: String,
-        known_size: Option<u64>,
+        known_size: Option<KnownSize>,
         cx: &mut Context<Self>,
     ) {
         if self.path == path {
@@ -732,11 +759,11 @@ impl EntryInfoView {
             // place rather than rescanning.
             if self.known_size != known_size {
                 self.known_size = known_size;
-                if let (Some(b), GatherState::Ready(info)) = (known_size, &mut self.state) {
-                    if b > 0 && info.size_is_calculable() {
+                if let (Some(known), GatherState::Ready(info)) = (known_size, &mut self.state) {
+                    if known.apparent > 0 && info.size_is_calculable() {
                         info.set_size_value(SizeValue::Known {
-                            bytes: b,
-                            display: ferail_fs_native::humanize_bytes(b),
+                            bytes: known.apparent,
+                            display: known.label(),
                             refreshable: true,
                         });
                         cx.notify();
@@ -953,7 +980,7 @@ impl EntryInfoView {
         // one invalidation path: see docs/features/FRESHNESS.md).
         let db = crate::process_state::process_state(cx).db_snapshot();
         cx.spawn(async move |this, cx| {
-            let bytes = cx
+            let known = cx
                 .background_executor()
                 .spawn(async move {
                     crate::folder_sizes::folder_size_cached(&path, db.as_ref(), &cancel)
@@ -974,11 +1001,11 @@ impl EntryInfoView {
                 {
                     return;
                 }
-                this.known_size = Some(bytes);
+                this.known_size = Some(known);
                 if let GatherState::Ready(info) = &mut this.state {
                     info.set_size_value(SizeValue::Known {
-                        bytes,
-                        display: ferail_fs_native::humanize_bytes(bytes),
+                        bytes: known.apparent,
+                        display: known.label(),
                         refreshable: true,
                     });
                 }

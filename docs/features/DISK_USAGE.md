@@ -299,7 +299,8 @@ against a temp-dir fixture, with permission and cancellation cases).
 - **Bundle rolled-up size**: when `descend_packages=false` the
   scanner walks inside `.app`/`.framework`/etc. to compute a
   Finder-style total instead of reporting the inode-stat size.
-- **Allocated vs apparent size** (`SizeMode::{Apparent, Allocated}`)
+- **Allocated vs apparent size** (`SizeMode::{Apparent, Allocated}`,
+  allocated by default; see [SIZES.md](SIZES.md))
  : `MetadataExt::blocks() * 512` is read at scan time and stored on
   every `DiskUsageNode`. Toggle via View → Size: Apparent / Allocated;
   re-aggregation is cheap.

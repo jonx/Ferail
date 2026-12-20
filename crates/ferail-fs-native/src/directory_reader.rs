@@ -57,12 +57,13 @@ impl DirectoryEntry {
         let flags = metadata_flags(metadata);
         let hidden = hidden_from_flags(&name, flags);
         let locked = locked_from_flags(flags);
+        let allocated = metadata_allocated(&path, metadata);
         Self {
             path,
             name,
             kind,
             size: metadata.len(),
-            allocated: allocated_size(metadata),
+            allocated,
             mtime: metadata.modified().ok(),
             created: metadata.created().ok(),
             identity: file_identity(metadata),
@@ -450,19 +451,34 @@ fn portable_for_each(
     Ok(())
 }
 
+/// The room `path` takes on disk, from a stat already made. A symlink
+/// takes none. A zero the volume cannot vouch for is answered with the
+/// length (see [`crate::allocation`]).
 #[cfg(unix)]
-fn allocated_size(metadata: &fs::Metadata) -> u64 {
+pub(crate) fn metadata_allocated(path: &Path, metadata: &fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
     if metadata.file_type().is_symlink() {
         0
-    } else {
+    } else if metadata.is_dir() {
         metadata.blocks().saturating_mul(512)
+    } else {
+        crate::allocation::believable(
+            metadata.len(),
+            metadata.blocks().saturating_mul(512),
+            Some(metadata.dev()),
+            path,
+        )
     }
 }
 
+/// No block count without a handle per file: the length stands in.
 #[cfg(not(unix))]
-fn allocated_size(_metadata: &fs::Metadata) -> u64 {
-    0
+pub(crate) fn metadata_allocated(_path: &Path, metadata: &fs::Metadata) -> u64 {
+    if metadata.file_type().is_symlink() || metadata.is_dir() {
+        0
+    } else {
+        metadata.len()
+    }
 }
 
 #[cfg(unix)]
@@ -680,16 +696,24 @@ mod windows {
                     } else {
                         EntryKind::File
                     };
+                    let allocated = if is_reparse {
+                        0
+                    } else if kind == EntryKind::Directory {
+                        nonnegative(info.AllocationSize)
+                    } else {
+                        crate::allocation::believable(
+                            nonnegative(info.EndOfFile),
+                            nonnegative(info.AllocationSize),
+                            Some(volume.VolumeSerialNumber),
+                            &path,
+                        )
+                    };
                     let entry = DirectoryEntry {
                         path,
                         name: name.clone(),
                         kind,
                         size: nonnegative(info.EndOfFile),
-                        allocated: if is_reparse {
-                            0
-                        } else {
-                            nonnegative(info.AllocationSize)
-                        },
+                        allocated,
                         mtime: system_time(info.LastWriteTime),
                         created: system_time(info.CreationTime),
                         // FILE_ID_BOTH_DIR_INFO obtains the identity in the
@@ -970,11 +994,15 @@ mod macos {
 
         let size = data_length.unwrap_or(0).max(0) as u64;
         let allocated = if kind == EntryKind::Directory {
-            directory_allocated.unwrap_or(0)
+            directory_allocated.unwrap_or(0).max(0) as u64
         } else {
-            data_allocated.unwrap_or(0)
-        }
-        .max(0) as u64;
+            crate::allocation::believable(
+                size,
+                data_allocated.unwrap_or(0).max(0) as u64,
+                device.map(|device| device as u64),
+                &path,
+            )
+        };
         let flags = flags?;
         let hidden = hidden_from_flags(&name, flags);
         let locked = locked_from_flags(flags);

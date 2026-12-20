@@ -52,6 +52,34 @@ use crate::shell::Shell;
 /// stay at 16: they're affordances, not icons.
 pub(crate) const SIDEBAR_ICON_PX: f32 = 24.0;
 
+/// Sidebar row metrics shared by every section. An expanded sidebar
+/// row is as tall as a file-list row and draws its icon in the list's
+/// icon slot, so the sidebar and the list beside it read at one density.
+/// The collapsed icon rail keeps its larger glyph and padding.
+pub(crate) trait SidebarRowMetrics: Styled + Sized {
+    /// Row height: the list's row height, or `py_1` around the glyph on
+    /// the icon rail.
+    fn sidebar_row(self, icon_only: bool) -> Self {
+        if icon_only {
+            self.py_1()
+        } else {
+            self.h(crate::file_list::list_row_height())
+        }
+    }
+
+    /// Icon size: the list's icon slot (`slot`, from
+    /// [`crate::file_list::list_icon_slot`]), or `icon_px` on the rail.
+    fn sidebar_icon(self, icon_only: bool, icon_px: f32, slot: f32) -> Self {
+        if icon_only {
+            self.icon_px(icon_px)
+        } else {
+            self.size(px(slot))
+        }
+    }
+}
+
+impl<T: Styled + Sized> SidebarRowMetrics for T {}
+
 /// Horizontal gutter (px) between the tree rows and the sidebar edges,
 /// so a selected row's rounded highlight reads as an inset pill rather
 /// than a full-bleed bar.
@@ -609,9 +637,16 @@ pub(crate) fn render_tree_row(
         .id(ElementId::Name(row_key))
         .relative()
         .w_full()
-        .py_1()
-        .when(icon_only, |this| this.justify_center())
-        .when(!icon_only, |this| this.pl(indent).pr_2().gap_1())
+        // Same row height and icon slot as the file list beside it, so
+        // the tree and the list read at one density. The icon-only rail
+        // keeps its own padding around the larger glyph.
+        .when(icon_only, |this| this.py_1().justify_center())
+        .when(!icon_only, |this| {
+            this.h(crate::file_list::list_row_height())
+                .pl(indent)
+                .pr_2()
+                .gap_1()
+        })
         .items_center()
         .text_scale_sm()
         .rounded(theme.radius)
@@ -782,8 +817,8 @@ pub(crate) fn render_tree_row(
     // the `py_1` padding) and join seamlessly with the rows above
     // and below. One 14px column per depth level mirrors the indent
     // math; each column centres its 1px line at x = 7. The corner /
-    // tee elbow is a 16px-tall box (half the 32px row) whose left +
-    // bottom borders draw the `└` shape ending at the caret column.
+    // tee elbow is a box half the row tall whose left + bottom borders
+    // draw the `└` shape ending at the caret column.
     if !icon_only {
         let line = theme.sidebar_border;
         let guide_count = guides.len();
@@ -813,7 +848,7 @@ pub(crate) fn render_tree_row(
                 div()
                     .ml(px(7.0))
                     .w(px(7.0 + stub_extra))
-                    .h(px(16.0))
+                    .h(crate::file_list::list_row_height() / 2.0)
                     .border_l_1()
                     .border_b_1()
                     .border_color(line)
@@ -881,23 +916,33 @@ pub(crate) fn render_tree_row(
     } else {
         theme.sidebar_foreground
     };
+    let list_slot = (!icon_only).then(|| crate::file_list::list_icon_slot(cx));
+    let sized = |el: gpui::Img| match list_slot {
+        Some(slot) => el.size(px(slot)),
+        None => el.icon_px(icon_px),
+    };
+    let sized_svg = |el: gpui::Svg| match list_slot {
+        Some(slot) => el.size(px(slot)),
+        None => el.icon_px(icon_px),
+    };
     let icon_el = match icon {
         TreeRowIcon::Folder => {
             let icon = icons.borrow_mut().folder_icon_for(&path);
-            img(icon).icon_px(icon_px).into_any_element()
+            sized(img(icon)).into_any_element()
         }
-        TreeRowIcon::Volume => svg()
-            .path("icons/nav/drive.svg")
-            .icon_px(icon_px)
+        TreeRowIcon::Volume => sized_svg(svg().path("icons/nav/drive.svg"))
             .text_color(icon_color)
             .into_any_element(),
-        TreeRowIcon::Network => svg()
-            .path("icons/network.svg")
-            .icon_px(icon_px)
+        TreeRowIcon::Network => sized_svg(svg().path("icons/network.svg"))
             .text_color(icon_color)
             .into_any_element(),
     };
-    row = row.child(div().flex_shrink_0().icon_px(icon_px).child(icon_el));
+    let icon_box = div().flex_shrink_0();
+    let icon_box = match list_slot {
+        Some(slot) => icon_box.size(px(slot)),
+        None => icon_box.icon_px(icon_px),
+    };
+    row = row.child(icon_box.child(icon_el));
 
     let label_node = node_id;
     let shell_for_label = shell.clone();

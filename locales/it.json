@@ -1741,6 +1741,7 @@
       "other": "{n} modifiche non salvate"
     },
     "{old} → {new}: an item with that name already exists": "{old} → {new}: esiste già un elemento con questo nome",
+    "{on_disk} ({apparent} virtual)": "{on_disk} ({apparent} virtuali)",
     "{operation} failed: NotFound. The folder may have moved, been deleted, or been unmounted. Refresh the parent location and try again.": "{operation} non riuscita: NotFound. La cartella potrebbe essere stata spostata, eliminata o smontata. Aggiorna la posizione superiore e riprova.",
     "{operation} failed: PermissionDenied. Grant Ferail access to this location or run with sufficient permissions, then try again.": "{operation} non riuscita: PermissionDenied. Concedi a Ferail l'accesso a questa posizione o eseguilo con permessi sufficienti, poi riprova.",
     "{operation} failed: {detail}": "{operation} non riuscita: {detail}",

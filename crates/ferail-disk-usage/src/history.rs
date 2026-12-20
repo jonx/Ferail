@@ -55,11 +55,7 @@ fn apparent_total(node: &DiskUsageNode) -> u64 {
 }
 
 fn allocated_total(node: &DiskUsageNode) -> u64 {
-    let own = if node.allocated_bytes > 0 {
-        node.allocated_bytes
-    } else {
-        node.size_bytes
-    };
+    let own = node.own_allocated();
     own.saturating_add(node.descendant_effective_allocated_bytes)
 }
 

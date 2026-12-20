@@ -1188,7 +1188,12 @@ impl Shell {
                         gpui::MouseButton::Left,
                         cx.listener(Self::on_list_marquee_up),
                     )
-                    .child(DataTable::new(&table).bordered(false).stripe(true).small())
+                    .child(
+                        DataTable::new(&table)
+                            .bordered(false)
+                            .stripe(true)
+                            .with_size(crate::file_list::LIST_TABLE_SIZE),
+                    )
                     .when_some(marquee_rect, |container, (left, top, width, height)| {
                         container.child(
                             div()
@@ -5115,7 +5120,7 @@ impl Render for Shell {
         // once per model/selection change, not O(N) per render pass
         // (a 100k-entry folder added hundreds of µs to every repaint).
         let total_size: u64 = delegate.cached_total_size.get().unwrap_or_else(|| {
-            let t = entries.iter().map(|e| e.size).sum();
+            let t = entries.iter().map(|e| e.shown_size()).sum();
             delegate.cached_total_size.set(Some(t));
             t
         });
@@ -5129,7 +5134,7 @@ impl Render for Shell {
                 let s = entries
                     .iter()
                     .filter(|e| delegate.is_selected(e.id))
-                    .map(|e| e.size)
+                    .map(|e| e.shown_size())
                     .sum();
                 delegate.cached_selected_size.set(Some(s));
                 s

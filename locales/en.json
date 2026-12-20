@@ -1919,6 +1919,7 @@
     },
     "{n} verified OK": "{n} verified OK",
     "{old} → {new}: an item with that name already exists": "{old} → {new}: an item with that name already exists",
+    "{on_disk} ({apparent} virtual)": "{on_disk} ({apparent} virtual)",
     "{operation} failed: NotFound. The folder may have moved, been deleted, or been unmounted. Refresh the parent location and try again.": "{operation} failed: NotFound. The folder may have moved, been deleted, or been unmounted. Refresh the parent location and try again.",
     "{operation} failed: PermissionDenied. Grant Ferail access to this location or run with sufficient permissions, then try again.": "{operation} failed: PermissionDenied. Grant Ferail access to this location or run with sufficient permissions, then try again.",
     "{operation} failed: {detail}": "{operation} failed: {detail}",

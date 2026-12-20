@@ -19,6 +19,7 @@ use ferail_core::{
     tr, trn, EntryKind, EnumerationError, EnumerationHandle, FileEntry, FsBackend, NodeId,
 };
 
+mod allocation;
 pub mod archive;
 pub mod deadline;
 mod directory_reader;
@@ -274,7 +275,7 @@ impl NativeFs {
         metadata: &std::fs::Metadata,
     ) -> FileEntry {
         let id = self.id_for_path(path);
-        self.file_entry_from_metadata_with_id(name, metadata, id)
+        self.file_entry_from_metadata_with_id(path, name, metadata, id)
     }
 
     /// Build a row with an identity owned by the caller rather than inserting
@@ -282,6 +283,7 @@ impl NativeFs {
     /// surfaces use this to keep millions of ephemeral rows surface-local.
     fn file_entry_from_metadata_with_id(
         &self,
+        path: &Path,
         name: String,
         metadata: &std::fs::Metadata,
         id: NodeId,
@@ -295,6 +297,7 @@ impl NativeFs {
             EntryKind::File
         };
         let size = metadata.len();
+        let allocated = crate::directory_reader::metadata_allocated(path, metadata);
         let mtime_unix = metadata
             .modified()
             .ok()
@@ -307,6 +310,7 @@ impl NativeFs {
             name,
             kind,
             size,
+            allocated,
             mtime_unix,
             created_unix,
             hidden,
@@ -324,6 +328,7 @@ impl NativeFs {
             entry.name.clone(),
             entry.kind,
             entry.size,
+            entry.allocated,
             entry.mtime.and_then(system_time_unix).unwrap_or(0),
             entry.created.and_then(system_time_unix),
             entry.hidden,
@@ -338,6 +343,7 @@ impl NativeFs {
         name: String,
         kind: EntryKind,
         size: u64,
+        allocated: u64,
         mtime_unix: i64,
         created_unix: Option<i64>,
         hidden: bool,
@@ -350,15 +356,15 @@ impl NativeFs {
         // it; recorded as 0 so a Size sort orders unmeasured folders by name
         // instead of by that meaningless figure, and selection totals do not
         // add it in.
-        let size = if matches!(kind, EntryKind::Directory) {
-            0
+        let (size, allocated) = if matches!(kind, EntryKind::Directory) {
+            (0, 0)
         } else {
-            size
+            (size, allocated)
         };
         let display_size = if matches!(kind, EntryKind::Directory) {
             String::new()
         } else {
-            humanize_bytes(size)
+            size_label(size, allocated)
         };
         let display_kind = describe_kind(kind, &name);
         // User-facing leaf (macOS shows an on-disk `:` as `/`, Finder-style),
@@ -380,6 +386,7 @@ impl NativeFs {
             name_has_hazards,
             kind,
             size,
+            allocated,
             mtime_unix,
             display_size: display_size.into(),
             display_kind: display_kind.into(),
@@ -1329,6 +1336,23 @@ pub fn humanize_bytes(bytes: u64) -> String {
         format!("{} B", bytes)
     } else {
         format!("{:.1} {}", v, UNITS[i])
+    }
+}
+
+/// The Size column's text for content of `apparent` bytes taking
+/// `allocated` on disk: the room it takes, with the content length beside
+/// it when that is notably more (`"97.0 MB (460.3 GB virtual)"`), the
+/// content length alone otherwise. See [`ferail_core::sizes`].
+pub fn size_label(apparent: u64, allocated: u64) -> String {
+    if ferail_core::sizes::takes_notably_less(apparent, allocated) {
+        tr!(
+            "{on_disk} ({apparent} virtual)",
+            on_disk = humanize_bytes(allocated),
+            apparent = humanize_bytes(apparent)
+        )
+        .into_string()
+    } else {
+        humanize_bytes(apparent)
     }
 }
 

@@ -21,6 +21,10 @@ use ferail_core::entry_info::TimestampKind;
 #[derive(Clone, Debug)]
 pub struct StatInfo {
     pub size: u64,
+    /// Room the file takes on disk; equal to `size` where the platform
+    /// cannot say without opening the file (Windows), zero for a folder or
+    /// a symlink. See [`ferail_core::sizes`].
+    pub allocated: u64,
     pub uid: u32,
     pub gid: u32,
     /// Resolved account name, or the numeric uid as a string if unresolved.
@@ -90,8 +94,20 @@ pub fn read_stat_info(path: &Path) -> Option<StatInfo> {
     #[cfg(not(target_os = "macos"))]
     let (created_unix, is_locked, is_invisible) = (None, false, false);
 
+    #[allow(clippy::unnecessary_cast)]
+    let allocated = if is_dir || is_symlink {
+        0
+    } else {
+        crate::allocation::believable(
+            st.st_size as u64,
+            (st.st_blocks as u64).saturating_mul(512),
+            Some(st.st_dev as u64),
+            path,
+        )
+    };
     Some(StatInfo {
         size: st.st_size as u64,
+        allocated,
         uid: st.st_uid,
         gid: st.st_gid,
         owner_name: owner_name(st.st_uid),
@@ -150,6 +166,7 @@ pub fn read_stat_info(path: &Path) -> Option<StatInfo> {
 
     Some(StatInfo {
         size: md.file_size(),
+        allocated: md.file_size(),
         uid: 0,
         gid: 0,
         owner_name: std::env::var("USERNAME").unwrap_or_default(),

@@ -8,6 +8,7 @@
 
 use crate::file_list::FileDragTarget as _;
 use crate::multi_table::context_menu::FittedContextMenuExt as _;
+use crate::tree::SidebarRowMetrics as _;
 use crate::text::{IconScale as _, TextScale as _};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -471,6 +472,7 @@ fn render_favorite_row(
     // NSWorkspace fetch (same parity as tree.rs / file_list.rs row
     // builders; the sidebar's background icon warm fills the cache).
     let _render_guard = ferail_core::path_guard::enter_render();
+    let slot = crate::file_list::list_icon_slot(cx);
     let theme = cx.theme();
     let label = crate::private_mode::present_label(&fav.effective_label());
     let collapsed_tooltip: SharedString = label.clone().into();
@@ -493,21 +495,21 @@ fn render_favorite_row(
     let icon_el: AnyElement = match (&fav.custom_icon, &fav.target) {
         (Some(ferail_core::favorites::FavoriteIcon::Lucide(name)), _) => svg()
             .path(format!("icons/{name}.svg"))
-            .icon_px(icon_px)
+            .sidebar_icon(icon_only, icon_px, slot)
             .text_color(theme.sidebar_foreground)
             .into_any_element(),
         (None, FavoriteTarget::Path(p)) => {
             let icon = icons.borrow_mut().folder_icon_for(p);
-            img(icon).icon_px(icon_px).into_any_element()
+            img(icon).sidebar_icon(icon_only, icon_px, slot).into_any_element()
         }
         (None, FavoriteTarget::SavedSearch(_)) => svg()
             .path("icons/nav/search.svg")
-            .icon_px(icon_px)
+            .sidebar_icon(icon_only, icon_px, slot)
             .text_color(theme.sidebar_foreground)
             .into_any_element(),
         (None, FavoriteTarget::Tag(_)) => svg()
             .path("icons/nav/tag.svg")
-            .icon_px(icon_px)
+            .sidebar_icon(icon_only, icon_px, slot)
             .text_color(theme.sidebar_foreground)
             .into_any_element(),
     };
@@ -524,7 +526,7 @@ fn render_favorite_row(
     let mut row = h_flex()
         .id(ElementId::Name(row_key))
         .w_full()
-        .py_1()
+        .sidebar_row(icon_only)
         .when(icon_only, |this| this.justify_center())
         .when(!icon_only, |this| this.px_2().gap_2())
         .items_center()
@@ -581,7 +583,7 @@ fn render_favorite_row(
     } else {
         gpui::transparent_black()
     });
-    row = row.child(div().flex_shrink_0().icon_px(icon_px).child(icon_el));
+    row = row.child(div().flex_shrink_0().sidebar_icon(icon_only, icon_px, slot).child(icon_el));
     if !icon_only {
         row = row.child(
             div()

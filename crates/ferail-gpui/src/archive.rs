@@ -931,6 +931,7 @@ impl ArchiveView {
                         EntryKind::File
                     },
                     size,
+                    allocated: size,
                     mtime_unix: row.mtime_unix.unwrap_or(0),
                     display_size: if row.is_dir {
                         ferail_core::empty_entry_text()

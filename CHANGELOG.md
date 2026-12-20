@@ -8,6 +8,24 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Sizes show the room a file really takes on disk.** A sparse disk image
+  of 460 GB that holds 97 MB of data read as 460 GB, so folders of test
+  images looked hundreds of times bigger than they are. Such a file now
+  reads *97.0 MB (460.0 GB virtual)*: the room it takes first, its content
+  length after it. Folder sizes, the status-bar totals, the Size sort, the
+  `size:` filter and Get Info follow the same rule. Ordinary files are
+  unchanged. Folder sizes measured by earlier versions are measured once
+  again to pick up the new figure.
+
+- **Disk Usage opens on the space taken on disk.** It showed content
+  length by default, which made sparse files fill the map. Files that take
+  no room at all, a disk image nothing was written to, now count as zero
+  instead of their content length.
+
+- **The sidebar is as dense as the file list.** Every sidebar row, from
+  Locations to the folder tree, is the height of a list row with the same
+  icon size, so the two panes line up and the sidebar shows more at once.
+
 - **The Tags menu shows the colours.** Each tag in the context menu is a
   coloured dot beside its name instead of the name alone. A tag carried by
   only some of the selected files is marked with a dash.

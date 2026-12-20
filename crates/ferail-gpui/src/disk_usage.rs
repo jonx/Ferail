@@ -633,11 +633,10 @@ fn node_matches_text_filter(
             SizeMode::Apparent => node.descendant_size_bytes.max(node.size_bytes),
             SizeMode::Allocated => node
                 .descendant_effective_allocated_bytes
-                .max(node.allocated_bytes)
-                .max(node.size_bytes),
+                .max(node.own_allocated()),
         }
     } else {
-        size_for_mode(node.size_bytes, node.allocated_bytes, size_mode)
+        size_for_mode(node, size_mode)
     };
     let parts = ferail_core::filter_expr::FilterParts {
         name: &node.display_name,
@@ -726,7 +725,7 @@ fn build_filter_projection(
             {
                 continue;
             }
-            let size_bytes = size_for_mode(node.size_bytes, node.allocated_bytes, size_mode);
+            let size_bytes = size_for_mode(node, size_mode);
             if size_bytes == 0 {
                 continue;
             }
@@ -863,7 +862,8 @@ impl DiskUsageView {
             filter_input: None,
             shell: None,
             menu_rect_target: None,
-            size_mode: SizeMode::Apparent,
+            // What the scan answers is where the disk space went.
+            size_mode: SizeMode::Allocated,
             descend_packages: false,
             volume,
             top_files: Vec::new(),
@@ -990,7 +990,7 @@ impl DiskUsageView {
             if entry.kind != ferail_disk_usage::NodeKind::File {
                 continue;
             }
-            let size = size_for_mode(entry.size_bytes, entry.allocated_bytes, self.size_mode);
+            let size = size_for_mode(entry, self.size_mode);
             live_top_offer(&mut self.live_top, &mut self.live_top_floor, node, size);
         }
     }
@@ -1001,7 +1001,7 @@ impl DiskUsageView {
         self.live_top_floor = 0;
         for (id, node) in &self.tree.nodes {
             if node.kind == ferail_disk_usage::NodeKind::File {
-                let size = size_for_mode(node.size_bytes, node.allocated_bytes, self.size_mode);
+                let size = size_for_mode(node, self.size_mode);
                 live_top_offer(&mut self.live_top, &mut self.live_top_floor, *id, size);
             }
         }
@@ -1073,7 +1073,7 @@ impl DiskUsageView {
             {
                 return;
             }
-            let size_bytes = size_for_mode(node.size_bytes, node.allocated_bytes, self.size_mode);
+            let size_bytes = size_for_mode(node, self.size_mode);
             if size_bytes == 0 {
                 return;
             }
@@ -5126,16 +5126,10 @@ fn live_top_offer(top: &mut Vec<(u64, NodeId)>, floor: &mut u64, node: NodeId, s
     }
 }
 
-fn size_for_mode(apparent: u64, allocated: u64, mode: SizeMode) -> u64 {
+fn size_for_mode(node: &ferail_disk_usage::DiskUsageNode, mode: SizeMode) -> u64 {
     match mode {
-        SizeMode::Apparent => apparent,
-        SizeMode::Allocated => {
-            if allocated == 0 {
-                apparent
-            } else {
-                allocated
-            }
-        }
+        SizeMode::Apparent => node.size_bytes,
+        SizeMode::Allocated => node.own_allocated(),
     }
 }
 

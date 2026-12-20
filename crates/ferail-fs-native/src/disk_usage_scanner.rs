@@ -300,7 +300,11 @@ impl NativeFs {
                                     size_bytes: size,
                                 });
                             }
-                            if allocated > 0 {
+                            // A file's allocation is reported even when
+                            // zero: a sparse file with nothing written takes
+                            // no room, and the map must not fill it in with
+                            // its apparent size.
+                            if allocated > 0 || matches!(kind, NodeKind::File) {
                                 buffer.push(DiskUsageFact::NodeAllocatedAdded {
                                     node: child_id,
                                     bytes: allocated,

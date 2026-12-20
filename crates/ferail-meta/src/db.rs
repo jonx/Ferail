@@ -218,6 +218,11 @@ pub struct FolderSizeRecord {
     /// twice. `false` for rows written before the column existed and for
     /// subtrees with hard links: those are exact on their own only.
     pub composable: bool,
+    /// Bytes the same files take on disk: under `size` when sparse,
+    /// compressed or cloud-only files lie underneath. `None` for rows
+    /// written before the column existed: such a row answers neither the
+    /// Size column nor a larger walk, and the folder is measured again.
+    pub allocated: Option<u64>,
 }
 
 /// One folder of a Disk Usage scan summary (`du_history`).
@@ -332,7 +337,8 @@ const EPHEMERAL_SCHEMA: &str = r#"
         computed_at_unix INTEGER NOT NULL,
         file_count INTEGER NOT NULL DEFAULT 0,
         dir_count INTEGER NOT NULL DEFAULT 0,
-        composable INTEGER NOT NULL DEFAULT 0
+        composable INTEGER NOT NULL DEFAULT 0,
+        allocated INTEGER
     );
     CREATE TABLE IF NOT EXISTS temp.folder_usage (
         folder_path TEXT PRIMARY KEY,
@@ -364,6 +370,7 @@ fn folder_size_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FolderSizeR
         file_count: row.get::<_, i64>(4)? as u64,
         dir_count: row.get::<_, i64>(5)? as u64,
         composable: row.get::<_, i64>(6)? != 0,
+        allocated: row.get::<_, Option<i64>>(7)?.map(|bytes| bytes.max(0) as u64),
     })
 }
 
@@ -635,7 +642,8 @@ impl MetadataDb {
                 computed_at_unix INTEGER NOT NULL,
                 file_count INTEGER NOT NULL DEFAULT 0,
                 dir_count INTEGER NOT NULL DEFAULT 0,
-                composable INTEGER NOT NULL DEFAULT 0
+                composable INTEGER NOT NULL DEFAULT 0,
+                allocated INTEGER
             );
 
             -- Ant Trail folder-usage. `score` is computed at read time
@@ -776,6 +784,18 @@ impl MetadataDb {
                 "ALTER TABLE folder_sizes ADD COLUMN composable INTEGER NOT NULL DEFAULT 0",
                 [],
             );
+        }
+        // `folder_sizes.allocated`: additive like `composable`. A build that
+        // predates the column leaves it NULL, which reads as "not known":
+        // the row is measured again rather than trusted.
+        let has_allocated = self
+            .conn
+            .prepare("SELECT allocated FROM folder_sizes LIMIT 0")
+            .is_ok();
+        if !has_allocated {
+            let _ = self
+                .conn
+                .execute("ALTER TABLE folder_sizes ADD COLUMN allocated INTEGER", []);
         }
         // v5 → v6: the hash's own key. Probe, add, and key every existing
         // hash to its row, which is what it was valid against until now.
@@ -1216,7 +1236,8 @@ impl MetadataDb {
     /// the row is still valid.
     pub fn get_folder_size(&self, path: &str) -> Result<Option<FolderSizeRecord>> {
         let mut stmt = self.conn.prepare(
-            "SELECT path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable \
+            "SELECT path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable, \
+                    allocated \
              FROM folder_sizes WHERE path = ?1",
         )?;
         match stmt.query_row(params![path], folder_size_from_row) {
@@ -1234,8 +1255,9 @@ impl MetadataDb {
         }
         self.conn.execute(
             "INSERT OR REPLACE INTO folder_sizes \
-               (path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+               (path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable, \
+                allocated) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 rec.path,
                 rec.mtime_unix,
@@ -1244,6 +1266,7 @@ impl MetadataDb {
                 rec.file_count as i64,
                 rec.dir_count as i64,
                 rec.composable as i64,
+                rec.allocated.map(|bytes| bytes.min(i64::MAX as u64) as i64),
             ],
         )?;
         Ok(())
@@ -1282,7 +1305,8 @@ impl MetadataDb {
         upper.pop();
         upper.push(char::from_u32(sep as u32 + 1).unwrap_or(sep));
         let mut stmt = self.conn.prepare(
-            "SELECT path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable \
+            "SELECT path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable, \
+                    allocated \
              FROM folder_sizes WHERE path >= ?1 AND path < ?2 AND composable = 1",
         )?;
         let rows = stmt.query_map(params![lower, upper], folder_size_from_row)?;
@@ -1948,6 +1972,7 @@ mod tests {
             file_count: 7,
             dir_count: 2,
             composable: false,
+            allocated: None,
         })
         .unwrap();
         let r = db.get_folder_size("/dir").unwrap().unwrap();
@@ -1965,6 +1990,7 @@ mod tests {
             file_count: 1,
             dir_count: 0,
             composable: false,
+            allocated: None,
         })
         .unwrap();
         let r = db.get_folder_size("/dir").unwrap().unwrap();
@@ -1985,6 +2011,7 @@ mod tests {
             file_count: 3,
             dir_count: 1,
             composable: false,
+            allocated: None,
         })
         .unwrap();
         assert!(db.get_folder_size("/dir").unwrap().is_some());
@@ -1992,6 +2019,25 @@ mod tests {
         assert!(db.get_folder_size("/dir").unwrap().is_none());
         // Deleting an absent row is a no-op, not an error.
         db.delete_folder_size("/dir").unwrap();
+    }
+
+    #[test]
+    fn a_folder_size_keeps_its_room_on_disk_and_old_rows_read_as_unknown() {
+        let db = MetadataDb::in_memory().unwrap();
+        let row = |path: &str, allocated| FolderSizeRecord {
+            path: path.into(),
+            mtime_unix: 1,
+            size: 16 << 30,
+            computed_at_unix: 2,
+            file_count: 1,
+            dir_count: 0,
+            composable: true,
+            allocated,
+        };
+        db.upsert_folder_sizes(&[row("/v/sparse", Some(4096)), row("/v/old", None)])
+            .unwrap();
+        assert_eq!(db.get_folder_size("/v/sparse").unwrap().unwrap().allocated, Some(4096));
+        assert_eq!(db.get_folder_size("/v/old").unwrap().unwrap().allocated, None);
     }
 
     #[test]
@@ -2005,6 +2051,7 @@ mod tests {
             file_count: 0,
             dir_count: 0,
             composable: false,
+            allocated: None,
         })
         .unwrap();
         db.reset(ResetScope::Caches).unwrap();
@@ -2512,6 +2559,7 @@ mod tests {
         let db = MetadataDb::in_memory().unwrap();
         let row = |path: &str, composable: bool| FolderSizeRecord {
             composable,
+            allocated: None,
             ..folder_row(path)
         };
         db.upsert_folder_sizes(&[
@@ -2548,6 +2596,7 @@ mod tests {
             file_count: 0,
             dir_count: 0,
             composable: false,
+        allocated: None,
         }
     }
 

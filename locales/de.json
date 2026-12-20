@@ -1920,6 +1920,7 @@
     },
     "{n} verified OK": "{n} in Ordnung",
     "{old} → {new}: an item with that name already exists": "{old} → {new}: ein Objekt mit diesem Namen existiert bereits",
+    "{on_disk} ({apparent} virtual)": "{on_disk} ({apparent} virtuell)",
     "{operation} failed: NotFound. The folder may have moved, been deleted, or been unmounted. Refresh the parent location and try again.": "{operation} fehlgeschlagen: NotFound. Der Ordner wurde möglicherweise bewegt, gelöscht oder ausgeworfen. Aktualisiere den übergeordneten Ort und versuche es erneut.",
     "{operation} failed: PermissionDenied. Grant Ferail access to this location or run with sufficient permissions, then try again.": "{operation} fehlgeschlagen: PermissionDenied. Erlaube Ferail den Zugriff auf diesen Ort oder starte es mit ausreichenden Rechten und versuche es erneut.",
     "{operation} failed: {detail}": "{operation} fehlgeschlagen: {detail}",

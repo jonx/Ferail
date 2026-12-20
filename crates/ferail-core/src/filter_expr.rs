@@ -152,7 +152,8 @@ impl FilterExpr {
             }
             Term::Locked(want) => entry.locked == *want,
             Term::Size { min, max } => {
-                min.is_none_or(|lo| entry.size >= lo) && max.is_none_or(|hi| entry.size <= hi)
+                let size = entry.shown_size();
+                min.is_none_or(|lo| size >= lo) && max.is_none_or(|hi| size <= hi)
             }
             Term::Modified { min, max } => {
                 entry.mtime_unix != 0
@@ -503,6 +504,7 @@ mod tests {
             name_has_hazards: false,
             kind,
             size,
+            allocated: size,
             mtime_unix: mtime,
             display_size: crate::empty_entry_text(),
             display_kind: crate::empty_entry_text(),

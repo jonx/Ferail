@@ -1608,6 +1608,7 @@
       "other": "{n} niezapisanych zmian"
     },
     "{old} → {new}: an item with that name already exists": "{old} → {new}: element o tej nazwie już istnieje",
+    "{on_disk} ({apparent} virtual)": "{on_disk} ({apparent} wirtualnie)",
     "{operation} failed: NotFound. The folder may have moved, been deleted, or been unmounted. Refresh the parent location and try again.": "Operacja {operation} nie powiodła się: Nie znaleziono. Folder mógł zostać przeniesiony, usunięty lub odmontowany. Odśwież lokalizację nadrzędną i spróbuj ponownie.",
     "{operation} failed: PermissionDenied. Grant Ferail access to this location or run with sufficient permissions, then try again.": "Operacja {operation} nie powiodła się: Odmowa dostępu. Przyznaj programowi Ferail dostęp do tej lokalizacji lub uruchom go z odpowiednimi uprawnieniami, a następnie spróbuj ponownie.",
     "{operation} failed: {detail}": "Operacja {operation} nie powiodła się: {detail}",

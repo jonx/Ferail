@@ -9,6 +9,7 @@
 //! simpler: no drag-reorder, no per-row availability state, no rename.
 
 use crate::multi_table::context_menu::FittedContextMenuExt as _;
+use crate::tree::SidebarRowMetrics as _;
 use crate::text::{IconScale as _, TextScale as _};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -230,6 +231,7 @@ fn render_recent_row(
     // returns the placeholder instead of asking the platform during render.
     let _render_guard = ferail_core::path_guard::enter_render();
     let RecentRowLayout { icon_px, icon_only } = layout;
+    let slot = crate::file_list::list_icon_slot(cx);
     let theme = cx.theme();
     let locations = crate::special_folders::locations(cx);
     let location = locations.iter().find(|location| location.path == path);
@@ -244,7 +246,7 @@ fn render_recent_row(
     let icon = if let Some(location) = location {
         gpui::svg()
             .path(location.icon)
-            .icon_px(icon_px)
+            .sidebar_icon(icon_only, icon_px, slot)
             .text_color(if is_active {
                 theme.sidebar_accent_foreground
             } else {
@@ -253,14 +255,14 @@ fn render_recent_row(
             .into_any_element()
     } else {
         img(icons.borrow_mut().folder_icon_for(path))
-            .icon_px(icon_px)
+            .sidebar_icon(icon_only, icon_px, slot)
             .into_any_element()
     };
 
     let mut row = h_flex()
         .id(ElementId::Name(row_key))
         .w_full()
-        .py_1()
+        .sidebar_row(icon_only)
         .when(icon_only, |this| this.justify_center())
         .when(!icon_only, |this| this.px_2().gap_2())
         .items_center()
@@ -286,7 +288,7 @@ fn render_recent_row(
     row = row.child(
         div()
             .flex_shrink_0()
-            .icon_px(icon_px)
+            .sidebar_icon(icon_only, icon_px, slot)
             .child(icon),
     );
     if !icon_only {

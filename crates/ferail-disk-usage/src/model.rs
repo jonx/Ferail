@@ -31,9 +31,12 @@ pub enum ScanState {
 /// thread merely to recover their sum.
 ///
 /// `size_bytes` is the **apparent** size (what `ls -l` shows).
-/// `allocated_bytes` is the on-disk block-aligned size, populated
-/// only by the macOS scanner via `MetadataExt::blocks() * 512`. Use
-/// [`SizeMode`] when aggregating to pick which one to roll up.
+/// `allocated_bytes` is the room taken on disk, as the scanner reported
+/// it. A node the scanner reported no allocation for stands for its
+/// apparent size on the allocated axis ([`own_allocated`](DiskUsageNode::own_allocated));
+/// a node reported to take zero bytes (a sparse file with nothing written,
+/// a cloud-only file) takes zero. Use [`SizeMode`] when aggregating to pick
+/// which one to roll up.
 #[derive(Debug, Clone)]
 pub struct DiskUsageNode {
     pub id: NodeId,
@@ -44,6 +47,8 @@ pub struct DiskUsageNode {
     /// Descendant allocated bytes with the same per-node apparent-size
     /// fallback used by the UI when a scanner cannot report allocation.
     pub descendant_effective_allocated_bytes: u64,
+    /// The scanner reported this node's allocation, zero included.
+    pub allocation_reported: bool,
     /// Canonical scan parent used only for incremental aggregate propagation.
     /// Kept inline to avoid a second million-entry hash table.
     parent: Option<NodeId>,
@@ -61,6 +66,16 @@ pub struct DiskUsageNode {
 }
 
 impl DiskUsageNode {
+    /// This node's own bytes on the allocated axis: what the scanner
+    /// reported, or the apparent size when it reported nothing.
+    pub fn own_allocated(&self) -> u64 {
+        if self.allocation_reported || self.allocated_bytes > 0 {
+            self.allocated_bytes
+        } else {
+            self.size_bytes
+        }
+    }
+
     pub fn new(id: NodeId) -> Self {
         Self {
             id,
@@ -69,6 +84,7 @@ impl DiskUsageNode {
             descendant_size_bytes: 0,
             descendant_allocated_bytes: 0,
             descendant_effective_allocated_bytes: 0,
+            allocation_reported: false,
             parent: None,
             scan_state: ScanState::Unknown,
             kind: NodeKind::Container,
@@ -171,7 +187,7 @@ impl DiskUsageTree {
             let old_size = entry.size_bytes;
             entry.size_bytes = entry.size_bytes.saturating_add(size_bytes);
             let delta = entry.size_bytes - old_size;
-            (delta, if entry.allocated_bytes == 0 { delta } else { 0 })
+            (delta, if entry.allocation_reported { 0 } else { delta })
         };
         self.propagate_descendant_add(id, apparent_delta, 0, effective_allocated_delta);
     }
@@ -183,17 +199,10 @@ impl DiskUsageTree {
                 .entry(id)
                 .or_insert_with(|| DiskUsageNode::new(id));
             let old_allocated = entry.allocated_bytes;
-            let old_effective = if old_allocated > 0 {
-                old_allocated
-            } else {
-                entry.size_bytes
-            };
+            let old_effective = entry.own_allocated();
             entry.allocated_bytes = entry.allocated_bytes.saturating_add(bytes);
-            let new_effective = if entry.allocated_bytes > 0 {
-                entry.allocated_bytes
-            } else {
-                entry.size_bytes
-            };
+            entry.allocation_reported = true;
+            let new_effective = entry.own_allocated();
             (
                 entry.allocated_bytes - old_allocated,
                 old_effective,
@@ -237,11 +246,7 @@ impl DiskUsageTree {
                     entry
                         .allocated_bytes
                         .saturating_add(entry.descendant_allocated_bytes),
-                    (if entry.allocated_bytes > 0 {
-                        entry.allocated_bytes
-                    } else {
-                        entry.size_bytes
-                    })
+                    entry.own_allocated()
                     .saturating_add(entry.descendant_effective_allocated_bytes),
                 )
             });
@@ -311,11 +316,7 @@ impl DiskUsageTree {
             let allocated = entry
                 .allocated_bytes
                 .saturating_add(entry.descendant_allocated_bytes);
-            let effective_allocated = (if entry.allocated_bytes > 0 {
-                entry.allocated_bytes
-            } else {
-                entry.size_bytes
-            })
+            let effective_allocated = entry.own_allocated()
             .saturating_add(entry.descendant_effective_allocated_bytes);
             let mut current = id;
             while let Some(parent) = self.nodes.get(&current).and_then(|entry| entry.parent) {
@@ -470,6 +471,24 @@ mod tests {
         tree.remove_subtree(nid(2));
         assert_eq!(tree.nodes[&nid(1)].descendant_size_bytes, 0);
         assert_eq!(tree.nodes[&nid(1)].descendant_allocated_bytes, 0);
+        assert_eq!(tree.nodes[&nid(1)].descendant_effective_allocated_bytes, 0);
+    }
+
+    #[test]
+    fn a_file_reported_to_take_no_room_takes_none() {
+        // A sparse file nothing was written to: 16 GB of content, zero
+        // blocks. Reported zero is an answer, not a missing figure.
+        let mut tree = DiskUsageTree::new(nid(1));
+        tree.add_size(nid(2), 16 << 30);
+        tree.add_allocated(nid(2), 0);
+        tree.add_link(nid(1), nid(2));
+        assert_eq!(tree.nodes[&nid(2)].own_allocated(), 0);
+        assert_eq!(tree.nodes[&nid(1)].descendant_effective_allocated_bytes, 0);
+        // Reported in the other order, the result is the same.
+        let mut tree = DiskUsageTree::new(nid(1));
+        tree.add_allocated(nid(2), 0);
+        tree.add_link(nid(1), nid(2));
+        tree.add_size(nid(2), 16 << 30);
         assert_eq!(tree.nodes[&nid(1)].descendant_effective_allocated_bytes, 0);
     }
 

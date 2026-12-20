@@ -24,6 +24,8 @@ keep the UI off the I/O path.
 - [FRESHNESS.md](FRESHNESS.md): keep subtree-derived caches (folder sizes, Get
   Info size) fresh through mtime + TTL, ancestor invalidation, and an
   activation refresh, without a recursive watcher.
+- [SIZES.md](SIZES.md): which of a file's two sizes is shown, content or room
+  on disk, for sparse, compressed and cloud-only files.
 - [MOUSE_PREDICTOR.md](MOUSE_PREDICTOR.md): prewarm metadata ahead of hover.
 - [STATUS_PROGRESS.md](STATUS_PROGRESS.md): status bar and task progress with
   cancellation.

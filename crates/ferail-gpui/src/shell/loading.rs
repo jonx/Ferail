@@ -147,7 +147,7 @@ fn filter_directory_batch(
         entries.into_iter().partition(|e| show_hidden || !e.hidden);
     let hidden = HiddenSummary {
         count: skipped.len(),
-        bytes: skipped.iter().map(|e| e.size).sum(),
+        bytes: skipped.iter().map(|e| e.shown_size()).sum(),
     };
     // `matches_entry` searches the visible Format value too,
     // otherwise typing "pdf document" or "zip archive" misses rows
@@ -158,7 +158,7 @@ fn filter_directory_batch(
         visible.into_iter().partition(|e| expr.matches_entry(e));
     let filtered = FilterSummary {
         count: excluded.len(),
-        bytes: excluded.iter().map(|e| e.size).sum(),
+        bytes: excluded.iter().map(|e| e.shown_size()).sum(),
     };
     let mut paths = HashMap::with_capacity(entries.len());
     for entry in &entries {
@@ -182,6 +182,7 @@ mod filter_tests {
             name_has_hazards: false,
             kind: EntryKind::File,
             size,
+            allocated: size,
             mtime_unix: 0,
             display_size: ferail_core::empty_entry_text(),
             display_kind: "Document".into(),

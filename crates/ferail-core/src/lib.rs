@@ -27,6 +27,7 @@ pub mod platform_shortcuts;
 pub mod power;
 pub mod privacy;
 pub mod revision_cache;
+pub mod sizes;
 pub mod terminal;
 pub mod text_encoding;
 pub mod video;
@@ -96,7 +97,15 @@ pub struct FileEntry {
     /// whether to draw the deceptive-character highlight treatment.
     pub name_has_hazards: bool,
     pub kind: EntryKind,
+    /// Length of the content, in bytes: what reading the file to its end
+    /// returns. For a measured folder, the sum over everything inside.
     pub size: u64,
+    /// Room taken on the disk, in bytes. Under [`size`](Self::size) for a
+    /// sparse, compressed or cloud-only file; a little over it for an
+    /// ordinary one, which fills whole blocks. Equal to `size` where the
+    /// source has no such notion (archive members). Display and sorting go
+    /// through [`shown_size`](Self::shown_size).
+    pub allocated: u64,
     pub mtime_unix: i64,
     pub display_size: Arc<str>,
     /// Friendly type label: "Folder", "Symlink", uppercased extension
@@ -195,6 +204,12 @@ impl FormatFlag {
 }
 
 impl FileEntry {
+    /// The size the list shows, sorts by and totals: see
+    /// [`sizes::shown_size`].
+    pub fn shown_size(&self) -> u64 {
+        sizes::shown_size(self.size, self.allocated)
+    }
+
     /// Unified Format label for the file list: prefer the magic-detected
     /// description, fall back to the extension-derived kind. Returns
     /// `(primary, flag)` where `flag` grades how the extension and the
@@ -740,6 +755,7 @@ mod format_label_tests {
             name_has_hazards: false,
             kind: EntryKind::File,
             size: 0,
+            allocated: 0,
             mtime_unix: 0,
             display_size: empty_entry_text(),
             display_kind: kind.into(),
