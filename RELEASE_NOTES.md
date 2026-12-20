@@ -1,50 +1,28 @@
-# Ferail 0.8.3 - Saved searches and Disk Usage navigation
+# Ferail 0.8.4 - Real sizes on disk and a denser sidebar
 
-## Changes in 0.8.3
+## Changes in 0.8.4
 
-- **Saved searches.** Run a search, press the bookmark button in the results
-  header (or **Save Search…** in the View menu) and name it. It joins your
-  Favorites with a magnifier icon; a click runs it again in the folder it was
-  saved in. While it is in front, Ferail checks it again in the background at
-  low priority and the header says how fresh the list is. The list changes
-  only when a file appeared, left or changed, and keeps your sort, scroll
-  position and selection.
-- **Search.** A search no longer comes back empty in a folder Spotlight does
-  not cover, such as temporary folders, `.noindex` trees and volumes without
-  an index: an empty Spotlight answer is confirmed by reading the folder.
-  Refresh on search results runs the search again.
-- **Disk Usage.** Any folder can become the base of the map: double-click it,
-  or select it and press Enter. The header shows the path back up, and zooming
-  never rescans. Very large trees stay light because tiles too thin to see are
-  no longer drawn. A selected folder shows its real size, the bottom of the
-  map is no longer cut off, and every selected duplicate is outlined.
-- **Folder sizes.** The automatic measurement runs quietly in the background
-  at about a sixth of the processor load, one at a time. A folder measured
-  once is not measured again when you browse into it and back. A new setting,
-  Performance, *Trust folder sizes for*, sets how long a size is kept, from
-  one minute to one day.
-- **Remove Location Data.** A new command erases where a photo was taken from
-  JPEG and TIFF files, on one file or a whole folder, without rewriting or
-  recompressing the picture.
-- **Get Info.** Rename a file from the top of the window. On macOS the row
-  holding the system type identifier is called *Content type*.
-- **Also.** *Show in Sidebar* unfolds the sidebar tree to the selected folder.
-  The icon grid shows Git marks and Compare Folders colours. Eighteen more
-  commands run from the command palette. Tagging several files at once adds
-  the tag to the files that lack it instead of swapping it. French and Polish
-  wording fixes.
+- **Sizes show the room a file takes on disk.** A sparse disk image that
+  holds 97 MB of data in a 460 GB file reads *97.0 MB (460.0 GB virtual)*:
+  the room it takes first, its content length after it. Folder sizes, the
+  status-bar totals, the Size sort, the `size:` filter and Get Info follow
+  the same rule. Ordinary files are unchanged.
+- **Disk Usage opens on the space taken on disk.** Files that take no room
+  at all, such as a disk image nothing was written to, count as zero.
+- **The sidebar is as dense as the file list.** Every sidebar row, from
+  Locations to the folder tree, is the height of a list row with the same
+  icon size.
+- **The Tags menu shows the colours.** Each tag in the context menu is a
+  coloured dot beside its name. A tag carried by only some of the selected
+  files is marked with a dash.
 
 ## Before updating
 
-- Remove Location Data cannot be undone. It handles JPEG and TIFF only: maker
-  notes, HEIC, RAW and video are left as they are.
-- A saved search is checked in the background only while its tab is in front
-  in the active window. A list of more than 200.000 results is not checked by
-  itself, and a saved-search tab is not reopened with the session.
-- When Spotlight finds some files but misses others in a folder it skips,
-  only the built-in engine (Settings, Search & Duplicates) sees them all.
-- Older builds keep saved searches in Favorites but cannot run them.
-- On Windows a folder's own size is remembered, but opening one of its
-  subfolders measures that subfolder again.
+- Folder sizes measured by earlier versions are measured once more to pick
+  up the room they take on disk.
+- On network and FUSE volumes, a file that reports no room taken shows its
+  content length, because those volumes do not count blocks reliably.
+- APFS clones count in full in each copy. A sparse file copied to an exFAT
+  or network volume takes its full content length there.
 - The Windows installer and portable build are unsigned. The macOS disk
   image uses Developer ID signing and Apple notarization.
