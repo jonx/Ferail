@@ -8,6 +8,8 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+## 0.8.4 - 2026-12-20
+
 - **Sizes show the room a file really takes on disk.** A sparse disk image
   of 460 GB that holds 97 MB of data read as 460 GB, so folders of test
   images looked hundreds of times bigger than they are. Such a file now
