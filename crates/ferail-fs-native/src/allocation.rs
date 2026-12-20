@@ -118,6 +118,8 @@ mod tests {
     fn an_unvouched_zero_is_answered_with_the_length() {
         // No device, or a volume that cannot be asked.
         assert_eq!(believable(500, 0, None, Path::new("/nonexistent")), 500);
+        // Windows takes every volume's allocation at its word.
+        #[cfg(not(windows))]
         assert_eq!(
             believable(500, 0, Some(u64::MAX - 7), Path::new("/nonexistent/ferail")),
             500
