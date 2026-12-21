@@ -8,6 +8,12 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Smoother drawing on AROS.** Ferail draws at the display's refresh rate
+  (60 frames a second on Apple Silicon) instead of about 30, and only when
+  something changed. Moving the mouse no longer adds frames, so scrolling
+  and animations keep their speed while the pointer moves, and an idle
+  window no longer wakes up every 33 ms.
+
 ## 0.8.7 - 2026-12-20
 
 - **Mini Mode: Ferail as a small window of volumes and free space.** The
