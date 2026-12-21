@@ -3252,7 +3252,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-platform"
 version = "0.3.8"
-source = "git+https://github.com/pomaros/gpui-aros?rev=f4e4b99f5859e46ca7159335a4202df0d4b2241a#f4e4b99f5859e46ca7159335a4202df0d4b2241a"
+source = "git+https://github.com/pomaros/gpui-aros?rev=4eee2f4ceaceb2834e1508e3661fe837dd32595d#4eee2f4ceaceb2834e1508e3661fe837dd32595d"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -3523,7 +3523,7 @@ checksum = "d337c9acf058238e45ce0570d8a5958439242889492f91ae2d8e324211a61ccd"
 [[package]]
 name = "gpui_aros"
 version = "0.1.0"
-source = "git+https://github.com/pomaros/gpui-aros?rev=f4e4b99f5859e46ca7159335a4202df0d4b2241a#f4e4b99f5859e46ca7159335a4202df0d4b2241a"
+source = "git+https://github.com/pomaros/gpui-aros?rev=4eee2f4ceaceb2834e1508e3661fe837dd32595d#4eee2f4ceaceb2834e1508e3661fe837dd32595d"
 dependencies = [
  "anyhow",
  "cc",
