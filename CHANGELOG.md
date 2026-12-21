@@ -8,6 +8,13 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Disk Usage: right-click the largest-files list.** Each file in the list
+  beside the treemap has the same menu as a tile of the map: Open, Open in New
+  Tab, Reveal, Get Info, Copy, Copy Path and Move to Trash, acting on the
+  whole selection when you right-click a selected file. A double-click opens
+  the file. A new **Show in Enclosing Folder** item, in both menus, opens the
+  folder that holds the file in a new tab with the file selected.
+
 - **Smoother drawing on AROS.** Ferail draws at the display's refresh rate
   (60 frames a second on Apple Silicon) instead of about 30, and only when
   something changed. Moving the mouse no longer adds frames, so scrolling

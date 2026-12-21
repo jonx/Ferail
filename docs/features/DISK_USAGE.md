@@ -93,7 +93,9 @@ see [WINDOWS_FAST_NTFS.md](WINDOWS_FAST_NTFS.md) and "Still open" below.
   are treated as opaque leaves, matching Finder. Toggling re-scans.
 - **Right-click a rect** (shipped): the file-list verbs on the resolved
   selection: Open, Open in New Tab for a single item (a file opens its
-  containing folder and is selected), Reveal in Finder,
+  containing folder and is selected), Show in Enclosing Folder (a new tab on
+  the lead item's folder, with every selected item of that folder selected),
+  Reveal in Finder,
   Get Info (when opened from a
   shell), Copy (real file URLs), Copy Path(s), an **Export as HTML**
   submenu (Copy/Save This Folder for a single folder target,
@@ -102,6 +104,10 @@ see [WINDOWS_FAST_NTFS.md](WINDOWS_FAST_NTFS.md) and "Still open" below.
   it; right-clicking a member acts on the whole set. A successful
   trash re-scans the root (honest totals) and reloads any shell tabs
   showing the affected directories.
+- **Right-click a Top-N row**: Open, Open in New Tab, Show in Enclosing
+  Folder, Reveal, Get Info, Copy, Copy Path(s) and Move to Trash, with the
+  same targeting rule. Each row carries its own menu: unlike the treemap's
+  tiles, the rows have no overlay above them. A double-click opens the file.
 - **Right-click the background**: Zoom Out, plus Copy/Save View as
   HTML for the whole current focus.
 - **One menu layer by design**: rects record themselves as the target

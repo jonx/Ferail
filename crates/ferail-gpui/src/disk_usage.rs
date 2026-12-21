@@ -44,6 +44,7 @@ gpui::actions!(
         DuClearSelection,
         DuOpen,
         DuOpenInNewTab,
+        DuShowInFolder,
         DuReveal,
         DuGetInfo,
         DuCopyFiles,
@@ -2940,6 +2941,8 @@ impl DiskUsageView {
             return self.dupes_panel(cx);
         }
         let theme = cx.theme();
+        let weak = cx.weak_entity();
+        let focus = self.focus_handle.clone();
         let rows: Vec<AnyElement> = self
             .top_files
             .iter()
@@ -2947,6 +2950,8 @@ impl DiskUsageView {
             .map(|(ix, e)| {
                 let selected = self.selected.contains(&e.node_id);
                 let node_id = e.node_id;
+                let weak = weak.clone();
+                let focus = focus.clone();
                 h_flex()
                     .id(("du-top-file", ix))
                     .w_full()
@@ -2961,8 +2966,15 @@ impl DiskUsageView {
                     })
                     .when(selected, |this| this.bg(theme.accent))
                     .hover(|style| style.bg(theme.accent.opacity(0.65)))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        if event.modifiers().platform {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if event.is_right_click() {
+                            return; // handled by the context menu
+                        }
+                        this.focus_handle.focus(window, cx);
+                        if event.click_count() >= 2 {
+                            this.select_only(node_id, cx);
+                            window.dispatch_action(Box::new(DuOpen), cx);
+                        } else if event.modifiers().platform {
                             this.toggle_select(node_id, cx);
                         } else {
                             this.select_only(node_id, cx);
@@ -3007,6 +3019,22 @@ impl DiskUsageView {
                                 ),
                             ))),
                     )
+                    // The file list's rule: a right-click on a selected
+                    // row acts on the whole selection, on another row on
+                    // that row alone.
+                    .fitted_context_menu(move |menu, window, cx| {
+                        let Some(view) = weak.upgrade() else {
+                            return menu;
+                        };
+                        let (count, has_shell) = view.update(cx, |this, cx| {
+                            this.ensure_selected_for_menu(node_id, cx);
+                            this.focus_handle.focus(window, cx);
+                            (this.selected.len(), this.shell.is_some())
+                        });
+                        item_menu(menu.action_context(focus.clone()), count == 1, has_shell)
+                            .separator()
+                            .menu(tr!("Move to Trash"), Box::new(DuTrash))
+                    })
                     .into_any_element()
             })
             .collect();
@@ -3473,35 +3501,7 @@ impl DiskUsageView {
                         .menu(tr!("Save View as HTML\u{2026}"), Box::new(DuSaveViewHtml)),
                     Some((_node, is_container)) => {
                         let single = count == 1;
-                        let mut menu = menu
-                            .menu(tr!("Open"), Box::new(DuOpen))
-                            .menu_with_disabled(
-                                tr!("Open in New Tab"),
-                                Box::new(DuOpenInNewTab),
-                                !(has_shell && single),
-                            )
-                            .menu(
-                                if cfg!(target_os = "macos") {
-                                    tr!("Reveal in Finder")
-                                } else {
-                                    tr!("Reveal in File Manager")
-                                },
-                                Box::new(DuReveal),
-                            );
-                        if has_shell {
-                            menu = menu.menu(tr!("Get Info"), Box::new(DuGetInfo));
-                        }
-                        menu = menu
-                            .separator()
-                            .menu(tr!("Copy"), Box::new(DuCopyFiles))
-                            .menu(
-                                if single {
-                                    tr!("Copy Path")
-                                } else {
-                                    tr!("Copy Paths")
-                                },
-                                Box::new(DuCopyPaths),
-                            )
+                        item_menu(menu, single, has_shell)
                             .separator()
                             .submenu(tr!("Export as HTML"), window, cx, move |menu, _, _| {
                                 menu.menu_with_disabled(
@@ -3526,8 +3526,7 @@ impl DiskUsageView {
                             )
                             .menu_with_disabled(tr!("Zoom Out"), Box::new(DuZoomOut), !zoomed)
                             .separator()
-                            .menu(tr!("Move to Trash"), Box::new(DuTrash));
-                        menu
+                            .menu(tr!("Move to Trash"), Box::new(DuTrash))
                     }
                 }
             });
@@ -3899,6 +3898,49 @@ impl DiskUsageView {
     }
 }
 
+/// The verbs every selected item gets, whether the right-click landed on
+/// a treemap tile or on a row of the side list: open, reveal, get info,
+/// copy and copy the path. They act on the selection.
+fn item_menu(
+    menu: gpui_component::menu::PopupMenu,
+    single: bool,
+    has_shell: bool,
+) -> gpui_component::menu::PopupMenu {
+    let mut menu = menu
+        .menu(tr!("Open"), Box::new(DuOpen))
+        .menu_with_disabled(
+            tr!("Open in New Tab"),
+            Box::new(DuOpenInNewTab),
+            !(has_shell && single),
+        )
+        .menu_with_disabled(
+            tr!("Show in Enclosing Folder"),
+            Box::new(DuShowInFolder),
+            !has_shell,
+        )
+        .menu(
+            if cfg!(target_os = "macos") {
+                tr!("Reveal in Finder")
+            } else {
+                tr!("Reveal in File Manager")
+            },
+            Box::new(DuReveal),
+        );
+    if has_shell {
+        menu = menu.menu(tr!("Get Info"), Box::new(DuGetInfo));
+    }
+    menu.separator()
+        .menu(tr!("Copy"), Box::new(DuCopyFiles))
+        .menu(
+            if single {
+                tr!("Copy Path")
+            } else {
+                tr!("Copy Paths")
+            },
+            Box::new(DuCopyPaths),
+        )
+}
+
 // ---- Context-menu operations ----------------------------------------
 //
 // The same core verbs the list/grid rows offer, implemented directly on
@@ -3953,6 +3995,35 @@ impl DiskUsageView {
                 shell.reveal_in_new_tab(parent, names, window, cx);
             }
         });
+    }
+
+    /// Open the folder that holds the lead item in a new tab, with that
+    /// item selected, and every other selected item of the same folder
+    /// with it.
+    fn on_du_show_in_folder(
+        &mut self,
+        _: &DuShowInFolder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shell) = self.shell.as_ref().and_then(gpui::WeakEntity::upgrade) else {
+            return;
+        };
+        let paths = self.selected_paths();
+        let lead = self
+            .lead
+            .and_then(|lead| paths.iter().find(|(_, _, id)| *id == lead))
+            .or_else(|| paths.first());
+        let Some(parent) = lead.and_then(|(path, _, _)| path.parent()).map(PathBuf::from) else {
+            return;
+        };
+        let names: Vec<String> = paths
+            .iter()
+            .filter(|(path, _, _)| path.parent() == Some(parent.as_path()))
+            .filter_map(|(path, _, _)| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        shell.update(cx, |shell, cx| shell.reveal_in_new_tab(parent, names, window, cx));
     }
 
     fn on_du_reveal(&mut self, _: &DuReveal, _: &mut Window, cx: &mut Context<Self>) {
@@ -4474,6 +4545,7 @@ impl Render for DiskUsageView {
             .on_action(cx.listener(Self::on_du_open))
             .on_action(cx.listener(Self::on_du_open_in_new_tab))
             .on_action(cx.listener(Self::on_du_reveal))
+            .on_action(cx.listener(Self::on_du_show_in_folder))
             .on_action(cx.listener(Self::on_du_get_info))
             .on_action(cx.listener(Self::on_du_copy_files))
             .on_action(cx.listener(Self::on_du_copy_paths))
