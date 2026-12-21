@@ -8,6 +8,8 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+## 0.8.8 - 2026-12-21
+
 - **Disk Usage: right-click the largest-files list.** Each file in the list
   beside the treemap has the same menu as a tile of the map: Open, Open in New
   Tab, Reveal, Get Info, Copy, Copy Path and Move to Trash, acting on the
