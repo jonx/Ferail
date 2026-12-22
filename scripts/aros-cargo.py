@@ -20,7 +20,7 @@ def digest(path):
 
 
 def sqlite_source(repo, project):
-    """Apply the SDK's two VFS fixes until its store ships this SQLite."""
+    """Apply the SDK's fixes (two in the VFS, TRUNCATE journal by default) until its store ships this SQLite."""
     package, = (p for p in tomllib.loads((repo / 'Cargo.lock').read_text())['package']
                 if p['name'] == 'libsqlite3-sys')
     name = 'libsqlite3-sys-' + package['version']
@@ -29,7 +29,7 @@ def sqlite_source(repo, project):
         return target
     patch = Path(os.environ.get('AROS_SQLITE_PATCH',
                                 project / 'pomaros-rust-aros/crates/libsqlite3-sys-0.28.0-aros.diff'))
-    if digest(patch) != '39239b10c70fae7929f877422689c7fa36627935b8480842db0dc2f8b46eb6a5':
+    if digest(patch) != 'e4e84d7912e98b2818eb2fdcf3fa11e90951f02a9c87619bc54d3d86cec96362':
         raise RuntimeError('unexpected AROS SQLite patch: ' + str(patch))
     cache = Path(os.environ.get('CARGO_HOME', Path.home() / '.cargo')) / 'registry/cache'
     archive = next((p for p in cache.glob('*/' + name + '.crate') if digest(p) == package['checksum']), None)
