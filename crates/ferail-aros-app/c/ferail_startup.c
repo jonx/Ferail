@@ -33,6 +33,10 @@
 /* Read by the C start-up (compiler/startup/startup.c). */
 ULONG __stack = 16ul << 20;
 
+/* Started from the desktop, no console window opens for the messages on
+ * standard error; the log and crash files in T: have them too. */
+int __nostdiowin = 1;
+
 /* 0 when the process runs on the stack it asked for; 20, with a line on the
  * console, on a system whose start-up did not provide it. */
 int ferail_aros_check_stack(void)
