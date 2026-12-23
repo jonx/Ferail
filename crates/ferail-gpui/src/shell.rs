@@ -76,9 +76,9 @@ pub(crate) mod verify;
 pub use actions::*;
 pub use dock::{DockEdge, DockState, ScreenFrame};
 use loading::{
-    LISTING_CHANNEL_BATCHES, LISTING_UI_ROWS_PER_TICK, LISTING_UI_TICK_MS, LoadBatch, LoadMsg,
-    LoadUiUpdate, error_copy, middle_truncate_path, run_directory_load_streaming,
-    run_tree_children_load,
+    LISTING_CHANNEL_BATCHES, LISTING_FIRST_PAINT_POLL, LISTING_FIRST_PAINT_WAIT,
+    LISTING_UI_ROWS_PER_TICK, LISTING_UI_TICK_MS, LoadBatch, LoadMsg, LoadUiUpdate, error_copy,
+    middle_truncate_path, run_directory_load_streaming, run_tree_children_load,
 };
 pub use path::{
     canonicalize_for_identity, parse_breadcrumb_path, parse_pasted_path, path_segments,
@@ -2854,6 +2854,13 @@ impl Shell {
             &table,
             window,
             move |this, table, event: &TableEvent, window, cx| {
+                // Whichever tab it is: a background listing re-sorts too.
+                if let TableEvent::RowsReordered { keep_in_place } = event {
+                    if let Some(idx) = this.tabs.iter().position(|t| t.id == tab_id) {
+                        this.rebind_lead_in_tab(idx, *keep_in_place, cx);
+                    }
+                    return;
+                }
                 if this.active_tab().id != tab_id {
                     return;
                 }
@@ -5259,6 +5266,7 @@ impl Shell {
             }
             return;
         }
+        let lead_y = self.lead_y_in_tab(self.active, cx);
         let (path, mut snapshot, came_from_path) = {
             let tab = self.active_tab_mut();
             if tab.history_index == 0 {
@@ -5275,6 +5283,7 @@ impl Shell {
                 };
                 cur.anchor = tab.anchor;
                 cur.lead = tab.lead;
+                cur.lead_y = lead_y;
             }
             tab.history_index -= 1;
             let entry = tab.history[tab.history_index].clone();
@@ -5285,6 +5294,9 @@ impl Shell {
             snapshot.selection.clear();
             snapshot.selection.insert(child_id);
             snapshot.anchor = Some(child_id);
+            if snapshot.lead != Some(child_id) {
+                snapshot.lead_y = None;
+            }
             snapshot.lead = Some(child_id);
         }
         crate::trail::navigate(crate::trail::NavKind::Back, &path);
@@ -5304,6 +5316,7 @@ impl Shell {
             }
             return;
         }
+        let lead_y = self.lead_y_in_tab(self.active, cx);
         let (path, snapshot) = {
             let tab = self.active_tab_mut();
             if tab.history_index + 1 >= tab.history.len() {
@@ -5317,6 +5330,7 @@ impl Shell {
                 };
                 cur.anchor = tab.anchor;
                 cur.lead = tab.lead;
+                cur.lead_y = lead_y;
             }
             tab.history_index += 1;
             let entry = tab.history[tab.history_index].clone();
@@ -5345,6 +5359,7 @@ impl Shell {
             tab.anchor = snapshot.anchor;
             tab.lead = snapshot.lead;
             tab.pending_reveal = snapshot.lead;
+            tab.pending_reveal_y = snapshot.lead_y;
             tab.pending_select_first = false;
             tab.filtered_out.clear();
             tab.range_live = false;
@@ -5455,6 +5470,9 @@ impl Shell {
         // delegating here.
         tab.force_resniff = false;
         tab.force_folder_sizes = false;
+        if !reload_in_place {
+            tab.auto_selected = None;
+        }
         // Zero the skipped-entry aggregates so a cancelled/failed load
         // can't leave a stale chip on screen; the new load's Done
         // rewrites both.
@@ -5534,16 +5552,47 @@ impl Shell {
         self.tabs[tab_index].load_cancel = Some(cancel.clone());
         let (tx, rx) = async_channel::bounded(LISTING_CHANNEL_BATCHES);
         let worker_path = path.clone();
+        let sizes =
+            crate::folder_sizes::CachedSizes::for_listing(&path, self.process.db_snapshot(), cx);
         cx.background_executor()
             .spawn(async move {
-                run_directory_load_streaming(fs, worker_path, show_hidden, filter, cancel, tx);
+                run_directory_load_streaming(
+                    fs,
+                    worker_path,
+                    show_hidden,
+                    filter,
+                    sizes,
+                    cancel,
+                    tx,
+                );
             })
             .detach();
 
         cx.spawn(async move |this, cx| {
+            let mut first = true;
             while let Ok(msg) = rx.recv().await {
                 let mut update = LoadUiUpdate::default();
                 update.absorb(msg);
+                // Most folders are read whole in a few milliseconds: give
+                // the end of the listing a moment to arrive, so the first
+                // paint is the sorted one and not raw directory order.
+                if std::mem::take(&mut first) {
+                    let started = std::time::Instant::now();
+                    while update.done.is_none()
+                        && update.rows() < LISTING_UI_ROWS_PER_TICK
+                        && started.elapsed() < LISTING_FIRST_PAINT_WAIT
+                    {
+                        match rx.try_recv() {
+                            Ok(msg) => update.absorb(msg),
+                            Err(async_channel::TryRecvError::Empty) => {
+                                cx.background_executor()
+                                    .timer(LISTING_FIRST_PAINT_POLL)
+                                    .await;
+                            }
+                            Err(async_channel::TryRecvError::Closed) => break,
+                        }
+                    }
+                }
                 while update.done.is_none() && update.rows() < LISTING_UI_ROWS_PER_TICK {
                     match rx.try_recv() {
                         Ok(msg) => update.absorb(msg),
@@ -5923,6 +5972,9 @@ impl Shell {
                     state.refresh(cx);
                 }
             });
+            // Rows came and went around the lead: it stays where it was on
+            // screen, and a list scrolled away from it does not jump back.
+            self.rebind_lead_in_tab(idx, true, cx);
             self.refresh_file_list_favorited_in_tab(idx, cx);
             self.refresh_file_list_selection_in_tab(idx, cx);
             self.restore_filtered_out_against_model_in_tab(idx, cx);
@@ -5949,6 +6001,7 @@ impl Shell {
                     state.refresh(cx);
                 }
             });
+            self.rebind_lead_in_tab(idx, true, cx);
         }
         // The listing is final: queued post-op names that didn't resolve
         // never will (hidden file with Show Hidden off, filtered out, or
@@ -5977,6 +6030,7 @@ impl Shell {
                 self.tabs[idx].selection.insert(first);
                 self.tabs[idx].anchor = Some(first);
                 self.tabs[idx].lead = Some(first);
+                self.tabs[idx].auto_selected = Some(first);
                 self.refresh_file_list_selection_in_tab(idx, cx);
                 // Auto-selection is not a gesture, so none of the click or
                 // keyboard handlers run and nothing else asks for this row's
@@ -6433,6 +6487,7 @@ impl Shell {
             }
             state.refresh(cx);
         });
+        self.rebind_lead_in_tab(self.active, true, cx);
     }
 
     /// The visit log was erased (Settings → Privacy): drop the heat tint
@@ -6610,6 +6665,16 @@ impl Shell {
                 // cache-blind (metadata_db was still None) and
                 // couldn't persist what they computed. One re-kick
                 // with the DB attached makes the cache durable.
+                // The sizes already known do not wait for it.
+                for tab in &this.tabs {
+                    crate::folder_sizes::show_cached(
+                        tab.table.clone(),
+                        this.process.db_snapshot(),
+                        tab.id,
+                        tab.load_generation,
+                        cx,
+                    );
+                }
                 this.restart_folder_size_passes(false, cx);
                 cx.notify();
             });
@@ -6775,13 +6840,14 @@ impl Shell {
             .update(cx, |f, cx| f.refresh_availability(cx));
     }
 
-    /// Drop cached folder sizes for each changed directory and all of
-    /// its ancestors. A change at `P` alters the recursive size of `P`
+    /// Expire the cached folder sizes of each changed directory and all of
+    /// its ancestors: no longer valid, kept as the last known figures a
+    /// listing shows until they are measured again. A change at `P` alters the recursive size of `P`
     /// and every directory above it (each contains the change), yet
     /// only `P`'s own mtime moves: the ancestors' rows would read
     /// stale until their TTL lapses (see folder_sizes.rs). This is the
     /// exact, immediate path for *in-app* work and for external
-    /// shallow changes the watcher catches; the deletes run off the UI
+    /// shallow changes the watcher catches; the updates run off the UI
     /// thread and are single-row primary-key hits.
     fn invalidate_folder_size_ancestors(
         process: &Rc<crate::process_state::ProcessState>,
@@ -6802,7 +6868,7 @@ impl Shell {
                 if let Ok(guard) = db.lock() {
                     for key in &keys {
                         for ancestor in key.ancestors() {
-                            let _ = guard.delete_folder_size(&ancestor.to_string_lossy());
+                            let _ = guard.expire_folder_size(&ancestor.to_string_lossy());
                         }
                     }
                 }
@@ -8517,6 +8583,7 @@ impl Shell {
         // it, not only the one that remembered to seed it.
         let came_from_child = history_child_to_select(&self.active_tab().current_dir, &path)
             .map(|child| self.process.fs.id_for_path(&child));
+        let lead_y = self.lead_y_in_tab(self.active, cx);
         let tab = self.active_tab_mut();
         // Snapshot the selection we're leaving into the current
         // history entry so a Back returns to where the user was.
@@ -8528,6 +8595,7 @@ impl Shell {
             };
             entry.anchor = tab.anchor;
             entry.lead = tab.lead;
+            entry.lead_y = lead_y;
         }
         let same_path = tab
             .history
@@ -8560,6 +8628,7 @@ impl Shell {
         self.active_tab_mut().pending_select_rows.clear();
         self.active_tab_mut().pending_select_names.clear();
         self.active_tab_mut().pending_reveal = None;
+        self.active_tab_mut().pending_reveal_y = None;
         if let Some(child_id) = came_from_child {
             // The streaming reconcile (`refresh_file_list_selection_in_tab`)
             // applies the seed as batches land, and `Done` resolves
@@ -8571,6 +8640,13 @@ impl Shell {
             tab.anchor = Some(child_id);
             tab.lead = Some(child_id);
             tab.pending_reveal = Some(child_id);
+            // Where that child was when it was opened from here, if it was.
+            tab.pending_reveal_y = tab
+                .history
+                .iter()
+                .rev()
+                .find(|entry| entry.path == path && entry.lead == Some(child_id))
+                .and_then(|entry| entry.lead_y);
             tab.pending_select_first = false;
         }
         if record_visit {

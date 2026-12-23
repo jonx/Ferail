@@ -12,15 +12,17 @@
 //! is valid while the folder's live mtime equals the row's
 //! `mtime_unix` **and** the row is younger than the trust window
 //! ([`set_ttl_minutes`], ten minutes unless the user chose otherwise).
-//! Cache hits are sent back immediately in one batch before any
-//! walking starts, so revisiting a folder fills every known size in
-//! a single frame.
+//! Known sizes do not wait for the pass: the listing worker reads them
+//! with the rows ([`CachedSizes`]), so a revisited folder is painted and
+//! sorted with its sizes from the first frame. A row that is no longer
+//! valid is shown too, as the last known figure, and the pass measures it
+//! again.
 //!
 //! The mtime fast-path has a macOS/POSIX blind spot: a directory's
 //! mtime only changes when its *direct* children change, so edits
 //! deep inside a subtree leave a parent's cached size looking valid.
 //! Two mechanisms close that gap (see docs/features/FRESHNESS.md):
-//!   - **In-app work** invalidates exactly: every mutation deletes
+//!   - **In-app work** invalidates exactly: every mutation expires
 //!     the cached size for the mutated path and all its ancestors
 //!     (`Shell::invalidate_folder_size_ancestors`), so the next visit
 //!     recomputes.
@@ -28,6 +30,10 @@
 //!     bounds how long a deep external change can hide, and an
 //!     explicit Refresh (`start(.., force = true)`) recomputes visible
 //!     rows on demand.
+//!
+//! Arriving sizes move rows under a Size sort. [`schedule_resort`] applies
+//! them at most once a second, while the user's hands are off the window,
+//! and the shell keeps the lead row where it is on screen.
 //!
 //! Nothing else bypasses the cache. Navigation, revisiting a folder you
 //! just left, and the window coming forward all answer from it: the
@@ -134,6 +140,18 @@ const SIZE_BATCH_MAX_LATENCY: Duration = Duration::from_millis(100);
 const SIZE_UI_ROWS_PER_TICK: usize = SIZE_CHANNEL_BATCHES * SIZE_ROWS_PER_BATCH;
 const SIZE_UI_TICK: Duration = Duration::from_millis(16);
 
+/// Least time between two re-sorts driven by arriving sizes.
+const RESORT_INTERVAL: Duration = Duration::from_millis(1000);
+/// How long the user must have left the window alone before arriving sizes
+/// may move rows: a list that reorders under a click opens the wrong folder.
+const RESORT_QUIET: Duration = Duration::from_millis(600);
+/// Re-check cadence while the user is busy.
+const RESORT_POLL: Duration = Duration::from_millis(250);
+
+/// Most time one listing spends reading known sizes, waits for the database
+/// lock included. The rows past it get theirs from the pass.
+const CACHED_SIZES_BUDGET: Duration = Duration::from_millis(150);
+
 /// Process-wide master switch for the background folder-size walker
 /// (Settings → Performance). Recursively summing a directory tree is
 /// the heaviest routine the app runs on a slow disk, so this lets the
@@ -176,6 +194,209 @@ struct SizeRow {
     allocated: u64,
     file_count: u64,
     dir_count: u64,
+}
+
+/// The known folder sizes, for the listing worker: fills the directory rows
+/// of each batch before it is sent, so they are painted and sorted with a
+/// size from the start. Reads the cache only, never the folders.
+pub(crate) struct CachedSizes {
+    db: Arc<Mutex<MetadataDb>>,
+    budget: Duration,
+}
+
+impl CachedSizes {
+    /// The reader for a listing of `dir`, or `None` where no pass runs
+    /// either: folder sizes off, a WSL location, the database not open yet.
+    pub(crate) fn for_listing(
+        dir: &std::path::Path,
+        db: Option<Arc<Mutex<MetadataDb>>>,
+        cx: &gpui::App,
+    ) -> Option<Self> {
+        if !folder_sizing_enabled(cx)
+            || crate::platform_shell::is_wsl_path(dir)
+            || (cfg!(target_os = "aros") && !aros_walker_enabled())
+        {
+            return None;
+        }
+        db.map(|db| Self {
+            db,
+            budget: CACHED_SIZES_BUDGET,
+        })
+    }
+
+    /// Fill the directory rows of `entries` with their last known size,
+    /// valid or not: the pass that follows the listing measures the ones
+    /// that are not. Runs on the listing worker.
+    pub(crate) fn fill(
+        &mut self,
+        entries: &mut [ferail_core::FileEntry],
+        paths: &std::collections::HashMap<NodeId, PathBuf>,
+    ) {
+        if self.budget.is_zero() || !entries.iter().any(|e| e.kind == EntryKind::Directory) {
+            return;
+        }
+        let started = Instant::now();
+        let guard = loop {
+            match self.db.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    self.budget = Duration::ZERO;
+                    return;
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if started.elapsed() >= self.budget {
+                        self.budget = Duration::ZERO;
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        };
+        for entry in entries.iter_mut().filter(|e| e.kind == EntryKind::Directory) {
+            if started.elapsed() >= self.budget {
+                break;
+            }
+            let known = paths
+                .get(&entry.id)
+                .and_then(|path| guard.get_folder_size(&path.to_string_lossy()).ok().flatten());
+            // A row from before the allocation was kept has no figure to show.
+            if let Some(rec) = known
+                && let Some(allocated) = rec.allocated
+            {
+                fill_entry(entry, rec.size, allocated, rec.file_count, rec.dir_count);
+            }
+        }
+        self.budget = self.budget.saturating_sub(started.elapsed());
+    }
+}
+
+/// Show the known sizes of the rows already listed in `table`, without
+/// measuring anything. For a listing that landed before the database
+/// opened, at launch: every other one gets them from [`CachedSizes`].
+pub(crate) fn show_cached(
+    table: Entity<TableState<FileListDelegate>>,
+    db: Option<Arc<Mutex<MetadataDb>>>,
+    tab_id: TabId,
+    generation: u64,
+    cx: &mut gpui::Context<Shell>,
+) {
+    let delegate = table.read(cx).delegate();
+    let mut rows: Vec<ferail_core::FileEntry> = delegate
+        .entries
+        .iter()
+        .filter(|e| e.kind == EntryKind::Directory)
+        .cloned()
+        .collect();
+    let paths: std::collections::HashMap<NodeId, PathBuf> = rows
+        .iter()
+        .filter_map(|e| Some((e.id, delegate.path_for_entry(e.id)?)))
+        .collect();
+    let dir = paths.values().next().and_then(|p| p.parent()).map(PathBuf::from);
+    let Some(mut sizes) = dir.and_then(|dir| CachedSizes::for_listing(&dir, db, cx)) else {
+        return;
+    };
+    cx.spawn(async move |this, cx| {
+        let rows = cx
+            .background_executor()
+            .spawn(async move {
+                sizes.fill(&mut rows, &paths);
+                rows
+            })
+            .await;
+        let _ = this.update(cx, |shell, cx| {
+            let Some(idx) = shell.tabs.iter().position(|t| t.id == tab_id) else {
+                return;
+            };
+            if shell.tabs[idx].load_generation != generation {
+                return;
+            }
+            let known: std::collections::HashMap<NodeId, ferail_core::FileEntry> =
+                rows.into_iter().map(|e| (e.id, e)).collect();
+            let visible = shell.active_tab().id == tab_id;
+            table.update(cx, |state, cx| {
+                let delegate = state.delegate_mut();
+                delegate.invalidate_drag_snapshot();
+                for entry in delegate.entries.iter_mut() {
+                    if let Some(row) = known.get(&entry.id) {
+                        entry.size = row.size;
+                        entry.allocated = row.allocated;
+                        entry.display_size = row.display_size.clone();
+                        entry.display_description = row.display_description.clone();
+                    }
+                }
+                resort_by_size(delegate, cx);
+                if visible {
+                    state.refresh(cx);
+                }
+            });
+            if visible {
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+/// Put the rows back in order after folder sizes changed, if the list is
+/// sorted by Size.
+fn resort_by_size(delegate: &mut FileListDelegate, cx: &mut gpui::Context<TableState<FileListDelegate>>) {
+    delegate.sync_sort_from_process();
+    if matches!(delegate.current_sort, Some((SortColumn::Size, _))) {
+        delegate.resort_in_place(cx);
+    }
+}
+
+/// Re-sort a tab whose folder sizes changed: [`RESORT_INTERVAL`] from now,
+/// or as soon after as the user leaves the window alone. Sizes landing in
+/// between ride along. Dropped when the tab lists something else by then.
+fn schedule_resort(
+    shell: &mut Shell,
+    idx: usize,
+    cx: &mut gpui::Context<Shell>,
+) {
+    let tab = &mut shell.tabs[idx];
+    let generation = tab.load_generation;
+    if tab.size_resort_for == Some(generation) {
+        return;
+    }
+    tab.size_resort_for = Some(generation);
+    let tab_id = tab.id;
+    cx.spawn(async move |this, cx| {
+        let mut wait = RESORT_INTERVAL;
+        loop {
+            cx.background_executor().timer(wait).await;
+            wait = RESORT_POLL;
+            let settled = this.update(cx, |shell, cx| {
+                let Some(idx) = shell.tabs.iter().position(|t| t.id == tab_id) else {
+                    return true;
+                };
+                if shell.tabs[idx].size_resort_for != Some(generation)
+                    || shell.tabs[idx].load_generation != generation
+                {
+                    return true;
+                }
+                if !shell.is_idle(RESORT_QUIET) {
+                    return false;
+                }
+                shell.tabs[idx].size_resort_for = None;
+                let visible = shell.active_tab().id == tab_id;
+                shell.tabs[idx].table.clone().update(cx, |state, cx| {
+                    resort_by_size(state.delegate_mut(), cx);
+                    if visible {
+                        state.refresh(cx);
+                    }
+                });
+                if visible {
+                    cx.notify();
+                }
+                true
+            });
+            if settled.unwrap_or(true) {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 /// How long the app must have been quiet (no key, click or wheel, no
@@ -355,23 +576,21 @@ pub fn start(
                         return true;
                     }
                     let visible = shell.active_tab().id == tab_id;
-                    table_for_apply.update(cx, |state, cx| {
-                        let delegate = state.delegate_mut();
-                        apply_batch(delegate, batch);
-                        delegate.sync_sort_from_process();
-                        // Folders sort as 0-byte rows until their
-                        // sizes land; if the user is sorted by Size,
-                        // keep the order truthful as values arrive
-                        // (Finder does the same).
-                        if let Some((SortColumn::Size, asc)) = delegate.current_sort {
-                            delegate.request_sort(Some((SortColumn::Size, asc)), cx);
-                        }
-                        if visible {
+                    let changed = table_for_apply.update(cx, |state, cx| {
+                        let changed = apply_batch(state.delegate_mut(), batch);
+                        if changed && visible {
                             state.refresh(cx);
                         }
+                        changed
                     });
-                    if visible {
-                        cx.notify();
+                    // The sizes the listing already showed come back
+                    // unchanged from the cache sweep: nothing to repaint,
+                    // nothing to move.
+                    if changed {
+                        schedule_resort(shell, idx, cx);
+                        if visible {
+                            cx.notify();
+                        }
                     }
                     false
                 })
@@ -652,8 +871,9 @@ fn measure_folder(
 /// both strings are formatted here, not during render). Only folders
 /// carry a count description; the prefetch worker leaves directory
 /// descriptions empty (dirs have no magic facts), so the two never
-/// fight over the same field.
-fn apply_batch(delegate: &mut FileListDelegate, batch: Vec<SizeRow>) {
+/// fight over the same field. Returns whether any row changed.
+fn apply_batch(delegate: &mut FileListDelegate, batch: Vec<SizeRow>) -> bool {
+    let mut changed = false;
     // Sizes change → the status bar's cached totals are stale.
     delegate.invalidate_drag_snapshot();
     let needs_index = batch.iter().any(|row| {
@@ -679,18 +899,38 @@ fn apply_batch(delegate: &mut FileListDelegate, batch: Vec<SizeRow>) {
             Some(row.row_ix)
         };
         if let Some(e) = row_ix.and_then(|index| delegate.entries.get_mut(index)) {
-            e.size = row.size;
-            e.allocated = row.allocated;
-            // "0 B" on an empty folder reads like a measurement
-            // error; Finder-style "--" reads as "nothing in here".
-            e.display_size = if row.size == 0 {
-                "--".into()
-            } else {
-                size_label(row.size, row.allocated).into()
-            };
-            e.display_description = folder_contents_summary(row.file_count, row.dir_count).into();
+            changed |= fill_entry(e, row.size, row.allocated, row.file_count, row.dir_count);
         }
     }
+    changed
+}
+
+/// Write one folder's recursive totals into its row. Returns whether the
+/// row shows anything different.
+fn fill_entry(
+    e: &mut ferail_core::FileEntry,
+    size: u64,
+    allocated: u64,
+    files: u64,
+    dirs: u64,
+) -> bool {
+    // "0 B" on an empty folder reads like a measurement
+    // error; Finder-style "--" reads as "nothing in here".
+    let label: Arc<str> = if size == 0 {
+        "--".into()
+    } else {
+        size_label(size, allocated).into()
+    };
+    let contents: Arc<str> = folder_contents_summary(files, dirs).into();
+    let changed = e.size != size
+        || e.allocated != allocated
+        || e.display_size != label
+        || e.display_description != contents;
+    e.size = size;
+    e.allocated = allocated;
+    e.display_size = label;
+    e.display_description = contents;
+    changed
 }
 
 /// Resolve one folder's recursive size through the shared
@@ -955,6 +1195,55 @@ mod tests {
         let forced = measure(&big, &db, true);
         assert_eq!(forced.reused, 0);
         assert_eq!(forced.totals.apparent, 30);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The listing worker hands over directory rows with their last known
+    /// size, an expired one included, and files untouched.
+    #[test]
+    fn a_listing_carries_the_last_known_sizes() {
+        let root = scratch_tree("listing");
+        std::fs::write(root.join("file"), [0u8; 7]).unwrap();
+        std::fs::create_dir(root.join("unknown")).unwrap();
+        let big = root.join("big");
+        let db = Arc::new(Mutex::new(MetadataDb::in_memory().unwrap()));
+        measure(&big, &db, false);
+        // What a change made in the app does to the row.
+        db.lock().unwrap().expire_folder_size(&big.to_string_lossy()).unwrap();
+
+        let fs = NativeFs::new();
+        let mut entries = Vec::new();
+        fs.enumerate_streaming(&root, 256, &AtomicBool::new(false), |batch| entries.extend(batch));
+        let paths = entries.iter().map(|e| (e.id, fs.path_for(e.id).unwrap())).collect();
+        let mut sizes = CachedSizes { db: db.clone(), budget: Duration::from_secs(5) };
+        sizes.fill(&mut entries, &paths);
+        let size = |name: &str| entries.iter().find(|e| e.name.as_ref() == name).unwrap().size;
+        assert_eq!((size("big"), size("file"), size("unknown")), (30, 7, 0));
+
+        // Shown, not trusted: the pass still measures it. A change in `b`
+        // expires `b` and everything above it.
+        std::fs::write(big.join("b/4"), [0u8; 10]).unwrap();
+        db.lock().unwrap().expire_folder_size(&big.join("b").to_string_lossy()).unwrap();
+        assert_eq!(
+            folder_totals_cached(&big, Some(&db), &AtomicBool::new(false), true).unwrap().apparent,
+            40
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A database someone else holds costs the listing its budget at most.
+    #[test]
+    fn a_busy_database_does_not_hold_the_listing() {
+        let root = scratch_tree("busy");
+        let db = Arc::new(Mutex::new(MetadataDb::in_memory().unwrap()));
+        let fs = NativeFs::new();
+        let mut entries = Vec::new();
+        fs.enumerate_streaming(&root, 256, &AtomicBool::new(false), |batch| entries.extend(batch));
+        let paths = entries.iter().map(|e| (e.id, fs.path_for(e.id).unwrap())).collect();
+        let mut sizes = CachedSizes { db: db.clone(), budget: Duration::from_millis(20) };
+        let _held = db.lock().unwrap();
+        sizes.fill(&mut entries, &paths);
+        assert!(sizes.budget.is_zero());
         let _ = std::fs::remove_dir_all(&root);
     }
 

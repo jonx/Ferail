@@ -8,6 +8,19 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Going into a folder and back no longer makes the list jump.** Folder
+  sizes already measured are shown at once with the rows; they used to appear
+  only after a second and a half without touching anything, so a list sorted
+  by size was first sorted without them, then sorted again. A folder whose
+  contents changed keeps its last known size on screen while it is measured
+  again.
+- **The folder you came from stays selected and in view.** When sizes changed
+  the order, the focus frame stayed on whichever row took its place and the
+  list did not follow. The folder now keeps its place on screen, and Back
+  puts it exactly where you left it.
+- **Arriving sizes no longer reorder the list under the pointer.** Rows move
+  at most once a second, and only while you are not clicking, typing or
+  scrolling.
 - **A clearer message when a file synced by iCloud Drive won't go to the
   Trash.** A synced Desktop or Documents folder sends deleted files to the
   iCloud Trash, which macOS guards with its own iCloud Drive permission. The

@@ -18,6 +18,8 @@ such cache.
 - [The problem](#the-problem)
 - [The model - three mechanisms](#the-model---three-mechanisms)
 - [Subtotals: one walk serves the folders below it](#subtotals-one-walk-serves-the-folders-below-it)
+- [Known sizes come with the listing](#known-sizes-come-with-the-listing)
+- [A stable list while sizes arrive](#a-stable-list-while-sizes-arrive)
 - [Pacing](#pacing)
 - [One source of truth](#one-source-of-truth)
 - [Where each piece lives](#where-each-piece-lives)
@@ -66,8 +68,11 @@ changed, so it invalidates precisely. Every mutation already funnels its reload
 through one choke point:
 `Shell::broadcast_reload_for_process`
 ([shell.rs](../../crates/ferail-gpui/src/shell.rs)), and that now also calls
-`Shell::invalidate_folder_size_ancestors`, which deletes the cached size for the
-changed path **and every ancestor up to the root** (`delete_folder_size`).
+`Shell::invalidate_folder_size_ancestors`, which expires the cached size for the
+changed path **and every ancestor up to the root** (`expire_folder_size`). An
+expired row is never a hit again; its figure stays as the last known size, shown
+until the folder is measured (see [Known sizes come with the
+listing](#known-sizes-come-with-the-listing)).
 
 Every folder a mutation touched is passed, so a change spanning two places
 invalidates both chains: a move or transfer passes the destination and each
@@ -80,7 +85,7 @@ multi-item operation may have done part of its work before it stopped.
 Why the whole ancestor chain: a change at `P` alters the recursive size of `P`
 and of every directory that contains it, yet only `P`'s own `mtime` moves. The
 ancestors are exactly the rows the mtime fast-path can't catch, so they are
-exactly the rows we drop. The deletes run off the UI thread and are single-row
+exactly the rows we expire. The updates run off the UI thread and are single-row
 primary-key hits.
 
 This makes the headline case: *enter a subfolder, do work, navigate back*:
@@ -194,6 +199,38 @@ Windows listing carries the file identity but not the count, so every file
 there is treated as possibly linked: sizes are exact, each measured folder
 keeps its own row, and no subtotal is stored or reused.
 
+## Known sizes come with the listing
+
+The listing worker reads the `folder_sizes` row of each directory it lists
+(`CachedSizes::fill`) before it sends the batch, so a folder seen before is
+painted, and sorted by Size, with its sizes from the first frame. It shows the
+last known figure whether or not the row is still valid: validity decides what
+the pass measures again, not what is on screen. The lookups are primary-key
+reads within a budget of 150 ms per listing, waits for the database lock
+included; rows past it get their size from the pass.
+
+At launch the first listing can land before the database is open.
+`show_cached` fills those rows when it is.
+
+## A stable list while sizes arrive
+
+A size that changes moves its row when the list is sorted by Size.
+
+- `schedule_resort` re-sorts at most once a second, and only once the user has
+  left the window alone for 600 ms, so rows do not move under a click. A pass
+  that only confirms the sizes on screen re-sorts nothing.
+- The selection is keyed by `NodeId`; the table's focus row is an index.
+  Every sort emits `TableEvent::RowsReordered`, and `rebind_lead_in_tab`
+  points the focus row at the lead again. When the user did not ask for the
+  sort, a visible lead row also keeps its height on screen, in the list and
+  in the grid. The first row selected by Ferail itself is not followed: the
+  list stays at the top.
+- A history entry remembers how far down the screen its lead row was
+  (`HistoryEntry::lead_y`). Back, Forward and Enclosing Folder put it there
+  again, or center it when the position is unknown.
+- The first paint of a listing waits up to 80 ms for the listing to be
+  complete, so most folders never show raw directory order.
+
 ## Pacing
 
 The file list's passes are ambient: nobody asked for them. They read with two
@@ -220,13 +257,15 @@ disagree.
 
 | Concern | Location |
 | --- | --- |
-| Cache table + `delete_folder_size` | [ferail-meta/src/db.rs](../../crates/ferail-meta/src/db.rs) |
+| Cache table + `expire_folder_size` | [ferail-meta/src/db.rs](../../crates/ferail-meta/src/db.rs) |
 | TTL, `force`, batch worker, single-path helper | [folder_sizes.rs](../../crates/ferail-gpui/src/folder_sizes.rs) |
 | Ancestor invalidation choke point | `Shell::invalidate_folder_size_ancestors` in [shell.rs](../../crates/ferail-gpui/src/shell.rs) |
 | Forced re-walk on Refresh | `Tab::force_folder_sizes` ([tab.rs](../../crates/ferail-gpui/src/shell/tab.rs)), armed in `Shell::on_refresh`, consumed in `finish_directory_load_in_tab` |
 | Cache-first re-seed on return | `observe_window_activation` wiring in `Shell::new`; `reseed_folder_size_passes` |
 | Subtotals, reuse, exactness under hard links | `recursive_totals_incremental` in [disk_usage_scanner.rs](../../crates/ferail-fs-native/src/disk_usage_scanner.rs); `measure_folder` in [folder_sizes.rs](../../crates/ferail-gpui/src/folder_sizes.rs); `composable_folder_sizes_under` in [db.rs](../../crates/ferail-meta/src/db.rs) |
 | Background pacing | `WalkPriority`, `background_recursive_workers` in [directory_reader.rs](../../crates/ferail-fs-native/src/directory_reader.rs) |
+| Known sizes with the listing | `CachedSizes` in [folder_sizes.rs](../../crates/ferail-gpui/src/folder_sizes.rs), called by `run_directory_load_streaming` in [loading.rs](../../crates/ferail-gpui/src/shell/loading.rs) |
+| Re-sort under arriving sizes, lead row kept in place | `schedule_resort` in [folder_sizes.rs](../../crates/ferail-gpui/src/folder_sizes.rs); `Shell::rebind_lead_in_tab` in [selection.rs](../../crates/ferail-gpui/src/shell/selection.rs) |
 | Hit/miss visibility | `folder-sizes: N cache hit(s), M to walk`, then `walked N, reused R cached subtotal(s), cached C more`, at log level 90 |
 | Get Info reuse | `calculate_size` in [entry_info.rs](../../crates/ferail-gpui/src/entry_info.rs) |
 

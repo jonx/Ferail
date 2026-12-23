@@ -27,6 +27,9 @@ pub struct HistoryEntry {
     pub selection: HashSet<NodeId>,
     pub anchor: Option<NodeId>,
     pub lead: Option<NodeId>,
+    /// Where the lead row was on screen, below the top of the list, if it
+    /// was visible. Coming back puts it there again.
+    pub lead_y: Option<gpui::Pixels>,
 }
 
 impl HistoryEntry {
@@ -36,6 +39,7 @@ impl HistoryEntry {
             selection: HashSet::new(),
             anchor: None,
             lead: None,
+            lead_y: None,
         }
     }
 }
@@ -644,6 +648,9 @@ pub struct Tab {
     /// stops at its next dirent instead of finishing for a listing
     /// the user already left.
     pub folder_size_cancel: Option<Arc<AtomicBool>>,
+    /// The load generation a size-driven re-sort is waiting for
+    /// (`folder_sizes::schedule_resort`), one at a time.
+    pub size_resort_for: Option<u64>,
     /// Cooperative cancel flag for this tab's in-flight magic /
     /// quarantine prefetch (`prefetch::start`). Same lifecycle as
     /// `folder_size_cancel`: flipped on navigation/reload so a
@@ -765,6 +772,12 @@ pub struct Tab {
     /// prevents a pre-sort row index from pointing at a different item after
     /// `Done`.
     pub pending_reveal: Option<NodeId>,
+    /// Where `pending_reveal` goes on screen ([`HistoryEntry::lead_y`]);
+    /// centered when unknown.
+    pub pending_reveal_y: Option<gpui::Pixels>,
+    /// The row a fresh navigation selected by itself. The user did not pick
+    /// it, so the list does not scroll to follow it when a sort moves it.
+    pub auto_selected: Option<NodeId>,
     /// Fresh directory navigation selects its first visible row once the
     /// streamed listing has reached its final sorted order. Refresh leaves
     /// this false; Back/Forward and Parent keep their semantic target.
@@ -889,6 +902,7 @@ impl Tab {
             platform_root_activation_cancel: None,
             shortcut_resolve_cancel: None,
             folder_size_cancel: None,
+            size_resort_for: None,
             prefetch_cancel: None,
             load_task: None,
             load_pending_first_batch: false,
@@ -913,6 +927,8 @@ impl Tab {
             pending_select_rows: Vec::new(),
             pending_select_names: Vec::new(),
             pending_reveal: None,
+            pending_reveal_y: None,
+            auto_selected: None,
             pending_select_first: true,
             filter_text: String::new(),
             filter_input,

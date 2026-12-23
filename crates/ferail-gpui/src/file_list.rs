@@ -550,6 +550,9 @@ pub struct FileListDelegate {
     /// apply safe across sorts, filters, and navigation.
     detail_revision: u64,
     sort_running: bool,
+    /// Whether the sort being applied leaves the lead row where it is on
+    /// screen ([`Self::resort_in_place`]) or is one the user asked for.
+    sort_keeps_lead_in_place: bool,
     sort_pending: bool,
     /// Ordinary listings enable detail warming only after enumeration reaches
     /// Done; Flat enables it immediately because its scan streams indefinitely.
@@ -1421,6 +1424,7 @@ impl FileListDelegate {
             detail_cancel: None,
             detail_revision: 0,
             sort_running: false,
+            sort_keeps_lead_in_place: false,
             sort_pending: false,
             detail_ready: false,
             detail_force: false,
@@ -1709,11 +1713,31 @@ impl FileListDelegate {
         sort: Option<(SortColumn, bool)>,
         cx: &mut Context<TableState<Self>>,
     ) {
+        self.sort_keeps_lead_in_place = false;
+        self.run_sort(sort, cx);
+    }
+
+    /// Apply the sort again after row values changed by themselves. The
+    /// user did not ask for a new order, so the lead row keeps its place on
+    /// screen.
+    pub(crate) fn resort_in_place(&mut self, cx: &mut Context<TableState<Self>>) {
+        self.sort_keeps_lead_in_place = true;
+        self.run_sort(self.current_sort, cx);
+    }
+
+    fn run_sort(
+        &mut self,
+        sort: Option<(SortColumn, bool)>,
+        cx: &mut Context<TableState<Self>>,
+    ) {
         self.set_current_sort(sort);
         let (col, asc) = self.effective_sort();
         if self.entries.len() < 4096 {
             self.sort_pending = false;
             self.sort_model(col, asc);
+            cx.emit(TableEvent::RowsReordered {
+                keep_in_place: self.sort_keeps_lead_in_place,
+            });
             return;
         }
         if self.sort_running {
@@ -1804,7 +1828,7 @@ impl FileListDelegate {
                 let d = state.delegate_mut();
                 d.sort_running = false;
                 if d.sort_pending {
-                    d.request_sort(d.current_sort, cx);
+                    d.run_sort(d.current_sort, cx);
                     return;
                 }
                 if d.detail_revision != revision
@@ -1833,6 +1857,8 @@ impl FileListDelegate {
                         d.archive_rows.swap(i, j);
                     }
                 }
+                let keep_in_place = d.sort_keeps_lead_in_place;
+                cx.emit(TableEvent::RowsReordered { keep_in_place });
                 state.refresh(cx);
                 cx.notify();
             });

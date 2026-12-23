@@ -58,6 +58,73 @@ impl SelectionMode {
     }
 }
 
+/// How far below the top of its viewport item `ix` of a uniform list is, or
+/// `None` when it is out of view, the list has no layout yet, or a scroll is
+/// still waiting to be applied.
+pub(crate) fn item_y(handle: &UniformListScrollHandle, ix: usize, item_height: Pixels) -> Option<Pixels> {
+    let state = handle.0.borrow();
+    if state.deferred_scroll_to_item.is_some() {
+        return None;
+    }
+    let viewport = state.base_handle.bounds().size.height;
+    visible_item_y(state.base_handle.offset().y, ix, item_height, viewport)
+}
+
+fn visible_item_y(offset: Pixels, ix: usize, item_height: Pixels, viewport: Pixels) -> Option<Pixels> {
+    let y = offset + item_height * ix as f32;
+    (y + item_height > Pixels::ZERO && y < viewport).then_some(y)
+}
+
+/// Scroll a uniform list so that item `ix` is `y` below the top of the
+/// viewport, or as near as the top of the list allows (the list clamps the
+/// other end when it lays out). False, and no scroll, when the item would
+/// not fit in the viewport there.
+pub(crate) fn place_item(
+    handle: &UniformListScrollHandle,
+    ix: usize,
+    y: Pixels,
+    item_height: Pixels,
+) -> bool {
+    let mut state = handle.0.borrow_mut();
+    let viewport = state.base_handle.bounds().size.height;
+    if y + item_height <= Pixels::ZERO || y + item_height > viewport {
+        return false;
+    }
+    state.deferred_scroll_to_item = None;
+    let mut offset = state.base_handle.offset();
+    offset.y = (y - item_height * ix as f32).min(Pixels::ZERO);
+    state.base_handle.set_offset(offset);
+    true
+}
+
+/// After an item moved from `old` to `new`, scroll so that it stays where it
+/// was on screen. An item out of view moves nothing. A scroll to it that has
+/// not been applied yet is pointed at its new index.
+pub(crate) fn keep_item_in_place(
+    handle: &UniformListScrollHandle,
+    old: usize,
+    new: usize,
+    item_height: Pixels,
+) {
+    if old == new {
+        return;
+    }
+    let mut state = handle.0.borrow_mut();
+    if let Some(waiting) = state.deferred_scroll_to_item.as_mut() {
+        if waiting.item_index == old {
+            waiting.item_index = new;
+        }
+        return;
+    }
+    let viewport = state.base_handle.bounds().size.height;
+    let mut offset = state.base_handle.offset();
+    let Some(y) = visible_item_y(offset.y, old, item_height, viewport) else {
+        return;
+    };
+    offset.y = (y - item_height * new as f32).min(Pixels::ZERO);
+    state.base_handle.set_offset(offset);
+}
+
 /// The Table event.
 #[derive(Clone)]
 pub enum TableEvent {
@@ -71,6 +138,11 @@ pub enum TableEvent {
     /// The delegate emits this separately so ordinary row selection and
     /// double-click Open remain owned by the table primitive.
     RenameRequested(usize),
+    /// The delegate put its rows in another order. Fork addition: row
+    /// indices held outside the delegate, the focus row included, point at
+    /// other rows until the host rebinds them. `keep_in_place` asks for the
+    /// lead row to stay where it is on screen.
+    RowsReordered { keep_in_place: bool },
     /// Keyboard or programmatic row movement changed the lead row.
     LeadMoved { row_ix: usize, modifiers: Modifiers },
     /// OS file paths were dropped onto a row. Fork addition
@@ -678,6 +750,49 @@ where
         self.vertical_scroll_handle
             .scroll_to_item(row_ix, ScrollStrategy::Center);
         cx.notify();
+    }
+
+    /// Rebind the focus row after a model reorder moved it from `selected_row`
+    /// to `row_ix`. Emits nothing. With `keep_in_place`, a focus row that
+    /// is visible stays at the same height on screen; otherwise the scroll
+    /// position is left alone.
+    pub fn rebind_lead_row(&mut self, row_ix: usize, keep_in_place: bool, cx: &mut Context<Self>) {
+        let Some(old) = self.selected_row.replace(row_ix).filter(|old| *old != row_ix) else {
+            return;
+        };
+        if self.right_clicked_row == Some(old) {
+            self.right_clicked_row = Some(row_ix);
+        }
+        if keep_in_place {
+            keep_item_in_place(
+                &self.vertical_scroll_handle,
+                old,
+                row_ix,
+                self.options.size.table_row_height(),
+            );
+        }
+        cx.notify();
+    }
+
+    /// How far below the top of the row list the focus row is, if visible.
+    pub fn lead_row_y(&self) -> Option<Pixels> {
+        item_y(
+            &self.vertical_scroll_handle,
+            self.selected_row?,
+            self.options.size.table_row_height(),
+        )
+    }
+
+    /// Scroll so that row `row_ix` is `y` below the top of the row list.
+    /// False when it would not fit there.
+    pub fn place_row(&mut self, row_ix: usize, y: Pixels, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        place_item(
+            &self.vertical_scroll_handle,
+            row_ix,
+            y,
+            self.options.size.table_row_height(),
+        )
     }
 
     /// Clear the selected-row focus overlay. Used when the semantic
@@ -2955,5 +3070,31 @@ where
                         ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod item_position_tests {
+    use super::*;
+
+    #[test]
+    fn an_item_has_a_position_only_while_it_shows() {
+        let y = |offset: f32, ix| visible_item_y(px(offset), ix, px(20.), px(100.));
+        assert_eq!(y(0., 0), Some(px(0.)));
+        assert_eq!(y(0., 4), Some(px(80.)));
+        assert_eq!(y(0., 5), None);
+        assert_eq!(y(-110., 5), Some(px(-10.)), "cut by the top edge still shows");
+        assert_eq!(y(-120., 5), None);
+    }
+
+    #[test]
+    fn a_waiting_scroll_follows_the_row_it_was_for() {
+        let handle = UniformListScrollHandle::new();
+        handle.scroll_to_item(3, ScrollStrategy::Center);
+        keep_item_in_place(&handle, 3, 40, px(20.));
+        assert_eq!(handle.0.borrow().deferred_scroll_to_item.as_ref().unwrap().item_index, 40);
+        // A scroll to another row is none of its business.
+        keep_item_in_place(&handle, 7, 9, px(20.));
+        assert_eq!(handle.0.borrow().deferred_scroll_to_item.as_ref().unwrap().item_index, 40);
     }
 }

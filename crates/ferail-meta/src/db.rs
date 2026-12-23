@@ -1229,7 +1229,7 @@ impl MetadataDb {
     /// `mtime_unix` against the live filesystem to decide whether
     /// the row is still valid.
     pub fn get_folder_size(&self, path: &str) -> Result<Option<FolderSizeRecord>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT path, mtime_unix, size, computed_at_unix, file_count, dir_count, composable, \
                     allocated \
              FROM folder_sizes WHERE path = ?1",
@@ -1316,6 +1316,17 @@ impl MetadataDb {
     pub fn delete_folder_size(&self, path: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM folder_sizes WHERE path = ?1", params![path])?;
+        Ok(())
+    }
+
+    /// Mark the cached size of exactly `path` as measured at the epoch, so
+    /// no reader accepts it as current any more, and keep the figure. It is
+    /// the last known size: a listing shows it while the folder is measured
+    /// again. Expiring an absent row is a no-op.
+    pub fn expire_folder_size(&self, path: &str) -> Result<()> {
+        self.conn
+            .prepare_cached("UPDATE folder_sizes SET computed_at_unix = 0 WHERE path = ?1")?
+            .execute(params![path])?;
         Ok(())
     }
 
@@ -1988,6 +1999,28 @@ mod tests {
         assert_eq!(r.size, 99);
         assert_eq!(r.file_count, 1);
         assert_eq!(r.dir_count, 0);
+    }
+
+    #[test]
+    fn an_expired_folder_size_keeps_its_figure() {
+        let db = MetadataDb::in_memory().unwrap();
+        let row = FolderSizeRecord {
+            path: "/dir".into(),
+            mtime_unix: 7,
+            size: 42,
+            computed_at_unix: 1_000,
+            file_count: 3,
+            dir_count: 1,
+            composable: true,
+            allocated: Some(64),
+        };
+        db.upsert_folder_size(&row).unwrap();
+        db.expire_folder_size("/dir").unwrap();
+        let read = db.get_folder_size("/dir").unwrap().unwrap();
+        assert_eq!(read.computed_at_unix, 0);
+        assert_eq!((read.size, read.file_count, read.allocated), (42, 3, Some(64)));
+        db.expire_folder_size("/absent").unwrap();
+        assert!(db.get_folder_size("/absent").unwrap().is_none());
     }
 
     #[test]

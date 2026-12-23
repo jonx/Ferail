@@ -30,6 +30,17 @@ fn marquee_grid_bounds(
     (col_start < col_end && row_start < row_end).then_some((col_start, col_end, row_start, row_end))
 }
 
+/// Columns and cell height of a tab's grid view, as last laid out.
+fn grid_geometry(tab: &super::Tab, cx: &App) -> (usize, Pixels) {
+    let icon_px = crate::grid::icon_size(cx);
+    let gap = crate::grid::cell_gap(cx);
+    let width = f32::from(tab.grid_pane_width).max(crate::grid::cell_width(icon_px, gap));
+    (
+        crate::grid::cols_per_row(width, icon_px, gap).max(1),
+        gpui::px(crate::grid::cell_height(icon_px, gap)),
+    )
+}
+
 impl Shell {
     // -- Selection model (spec §2) ---------------------------------
     //
@@ -476,6 +487,15 @@ impl Shell {
             return;
         }
         match lead_row {
+            // A listing still arriving, with a row to reveal at its end: that
+            // row's index is provisional, so follow it without scrolling.
+            Some(row)
+                if self.tabs[idx].load_cancel.is_some()
+                    && self.tabs[idx].pending_reveal.is_some()
+                    && self.tabs[idx].pending_reveal == lead =>
+            {
+                table.update(cx, |state, cx| state.rebind_lead_row(row, false, cx));
+            }
             Some(row) => {
                 let needs_set = table.read(cx).selected_row() != Some(row);
                 if needs_set {
@@ -708,6 +728,7 @@ impl Shell {
         let Some(tab) = self.tabs.get_mut(idx) else {
             return;
         };
+        let y = tab.pending_reveal_y.take();
         let Some(target) = tab.pending_reveal.take() else {
             return;
         };
@@ -728,14 +749,82 @@ impl Shell {
         let Some(row) = row else {
             return;
         };
-        table.update(cx, |state, cx| state.reveal_lead_row(row, cx));
+        // Where the user left it when that is known, else in the middle.
+        table.update(cx, |state, cx| {
+            state.reveal_lead_row(row, cx);
+            if let Some(y) = y {
+                state.place_row(row, y, cx);
+            }
+        });
+        let tab = &self.tabs[idx];
         if matches!(tab.view_mode, crate::grid::ViewMode::Grid) {
-            let icon_px = crate::grid::icon_size(cx);
-            let gap = crate::grid::cell_gap(cx);
-            let width = f32::from(tab.grid_pane_width).max(crate::grid::cell_width(icon_px, gap));
-            let cols = crate::grid::cols_per_row(width, icon_px, gap).max(1);
-            tab.grid_scroll
-                .scroll_to_item(row / cols, gpui::ScrollStrategy::Center);
+            let (cols, cell_height) = grid_geometry(tab, cx);
+            if !y.is_some_and(|y| {
+                crate::multi_table::place_item(&tab.grid_scroll, row / cols, y, cell_height)
+            }) {
+                tab.grid_scroll
+                    .scroll_to_item(row / cols, gpui::ScrollStrategy::Center);
+            }
+        }
+    }
+
+    /// The rows of a tab changed order or number: point the table's focus
+    /// row at the lead again. The selection is keyed by `NodeId` and
+    /// follows its rows; the focus row is an index and does not.
+    ///
+    /// `keep_in_place` leaves the lead row at the same height on screen
+    /// when it is visible, for a reorder the user did not ask for. A row
+    /// Ferail selected by itself is not followed.
+    pub(super) fn rebind_lead_in_tab(
+        &mut self,
+        idx: usize,
+        keep_in_place: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.get(idx) else {
+            return;
+        };
+        let Some(lead) = tab.lead else {
+            return;
+        };
+        let state = tab.table.read(cx);
+        let old = state.selected_row();
+        let Some(new) = state
+            .delegate()
+            .entries
+            .iter()
+            .position(|entry| entry.id == lead)
+        else {
+            return;
+        };
+        let keep = keep_in_place && tab.auto_selected != Some(lead);
+        tab.table
+            .clone()
+            .update(cx, |state, cx| state.rebind_lead_row(new, keep, cx));
+        if let Some(old) = old
+            && keep
+            && matches!(tab.view_mode, crate::grid::ViewMode::Grid)
+        {
+            let (cols, cell_height) = grid_geometry(tab, cx);
+            crate::multi_table::keep_item_in_place(
+                &tab.grid_scroll,
+                old / cols,
+                new / cols,
+                cell_height,
+            );
+        }
+    }
+
+    /// How far below the top of its view a tab's lead row is, if visible.
+    pub(super) fn lead_y_in_tab(&self, idx: usize, cx: &App) -> Option<Pixels> {
+        let tab = self.tabs.get(idx)?;
+        tab.lead?;
+        let state = tab.table.read(cx);
+        if matches!(tab.view_mode, crate::grid::ViewMode::Grid) {
+            let (cols, cell_height) = grid_geometry(tab, cx);
+            crate::multi_table::item_y(&tab.grid_scroll, state.selected_row()? / cols, cell_height)
+        } else {
+            state.lead_row_y()
         }
     }
 

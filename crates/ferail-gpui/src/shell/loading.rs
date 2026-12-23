@@ -30,6 +30,13 @@ impl LoadBatch {
 pub(super) const LISTING_CHANNEL_BATCHES: usize = 64;
 pub(super) const LISTING_UI_ROWS_PER_TICK: usize = 16 * 1024;
 pub(super) const LISTING_UI_TICK_MS: u64 = 100;
+/// How long the first paint of a listing waits for its end. Rows stream in
+/// raw directory order and are sorted once complete, so a folder read within
+/// this time appears in its final order at once.
+pub(super) const LISTING_FIRST_PAINT_WAIT: std::time::Duration =
+    std::time::Duration::from_millis(80);
+pub(super) const LISTING_FIRST_PAINT_POLL: std::time::Duration =
+    std::time::Duration::from_millis(8);
 
 #[derive(Default)]
 pub(super) struct LoadUiUpdate {
@@ -112,6 +119,7 @@ pub(super) fn run_directory_load_streaming(
     path: PathBuf,
     show_hidden: bool,
     filter_text: String,
+    mut sizes: Option<crate::folder_sizes::CachedSizes>,
     cancel: Arc<AtomicBool>,
     tx: async_channel::Sender<LoadMsg>,
 ) {
@@ -119,7 +127,13 @@ pub(super) fn run_directory_load_streaming(
     let mut hidden = HiddenSummary::default();
     let mut filtered = FilterSummary::default();
     let error = fs.enumerate_streaming(&path, DEFAULT_ENUMERATION_BATCH, &cancel, |entries| {
-        let (batch, skipped, excluded) = filter_directory_batch(&fs, entries, show_hidden, &expr);
+        let (mut batch, skipped, excluded) =
+            filter_directory_batch(&fs, entries, show_hidden, &expr);
+        // Known folder sizes travel with the rows, so the first sort by
+        // Size is already the right one.
+        if let Some(sizes) = &mut sizes {
+            sizes.fill(&mut batch.entries, &batch.paths);
+        }
         hidden.count += skipped.count;
         hidden.bytes += skipped.bytes;
         filtered.count += excluded.count;
