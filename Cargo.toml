@@ -188,6 +188,10 @@ filetime = { path = "vendor/filetime" }
 [profile.dev]
 # Text rasterization is sluggish at -Copt-level=0: keep some optimization in dev.
 opt-level = 1
+# File and line in backtraces and crash reports, no variable info for a
+# debugger: the full debug info made each build leave about 1.6 GB of object
+# files behind on macOS.
+debug = "line-tables-only"
 
 [profile.release]
 lto = true
