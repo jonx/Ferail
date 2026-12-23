@@ -333,7 +333,7 @@ no longer flattens the cause into a bare string. The engine
 (`ferail-fs-native/src/file_ops.rs`) classifies each per-item `io::Error`
 into a **`FileOpError { kind, path, raw, os_code }`** (`FileOpErrorKind` =
 `PermissionDenied | Locked | NotFound | NoSpace | ReadOnly | NameTooLong |
-AlreadyExists | Other`), records it in **`OpOutcome.failed`**, and **keeps
+AlreadyExists | VerifyFailed | CloudAccess | Other`), records it in **`OpOutcome.failed`**, and **keeps
 going**. So a 10-item paste that trips on item 3 still attempts 4–10.
 
 `spawn_transfer_op` surfaces a transparent toast: *"Move: 7 of 10 done · 3
@@ -401,8 +401,15 @@ dead end: it pops an OS auth prompt instead, like Finder.
   localized text, and returns `io::ErrorKind::PermissionDenied`. `on_move_to_trash`
   no longer bails on the first item: it trashes what it can and collects the
   rest with their kind.
-- On a permission denial, the failure toast (`trash_failure_notification`)
-  offers **Move to Trash as administrator…** under the report. It re-runs *just the permission-denied items* via a new
+- A permission denial on an item iCloud Drive syncs (`is_cloud_synced`: under
+  `~/Library/Mobile Documents` or `~/Library/CloudStorage`, or in a folder
+  carrying the `com.apple.file-provider-domain-id` xattr, which a synced
+  Desktop and Documents do) is classified `CloudAccess` by
+  `FileOpError::from_trash_io`. macOS moves such an item into the iCloud
+  Trash, which the app's iCloud Drive privacy permission guards, so the toast
+  names that setting and offers no administrator retry.
+- On any other permission denial, the failure toast (`trash_failure_notification`)
+  offers **Retry as administrator…** under the report. It re-runs *just the permission-denied items* via a new
   `ElevatedTrashOp` (`--elevated-trash` worker). Because the worker runs as
   **root**, whose own `trashItemAtURL` would target *root's* Trash, it instead
   **moves each item into the user's `~/.Trash`** (`ferail_fs_native::home_trash_dir`)
@@ -418,6 +425,8 @@ dead end: it pops an OS auth prompt instead, like Finder.
 - **Empty Trash** likewise collects the items it couldn't remove (root-owned
   trash, e.g. something elevated *into* the Trash earlier) and offers **Empty
   Trash as administrator…** over just those.
+- Move to Trash from the Disk Usage view reports through the same
+  `file_op_failure_report` and `trash_failure_notification`.
 
 All three share `Shell::retry_trash_elevated(sources, delete, …)` and run the
 auth-blocking osascript call off the UI thread (Prime Directive).

@@ -487,6 +487,7 @@ fn dominant_failure_kind(
 ) -> ferail_fs_native::file_ops::FileOpErrorKind {
     use ferail_fs_native::file_ops::FileOpErrorKind as K;
     let priority = |k: K| match k {
+        K::CloudAccess => 0,
         K::PermissionDenied => 0,
         K::Locked => 1,
         K::NoSpace => 2,
@@ -757,7 +758,7 @@ pub(crate) fn trash_failure_notification(
     let label = if retry.delete {
         tr!("Delete as administrator\u{2026}")
     } else {
-        tr!("Move to Trash as administrator\u{2026}")
+        tr!("Retry as administrator\u{2026}")
     };
     // The elevated retry sits under the message, not in the toast's
     // trailing action slot: that slot does not shrink, and a label this

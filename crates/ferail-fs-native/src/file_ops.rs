@@ -68,6 +68,11 @@ pub enum FileOpErrorKind {
     /// from the source, or it could not be read back at all. The copy is
     /// removed; a move keeps its source.
     VerifyFailed,
+    /// macOS refused to move an item that iCloud Drive syncs (Desktop and
+    /// Documents included) into the iCloud Trash. The refusal comes from the
+    /// app's iCloud Drive privacy permission, not from the item's owner, so
+    /// elevation does not help.
+    CloudAccess,
     /// Anything not specifically classified: the raw text still carries it.
     Other,
 }
@@ -85,6 +90,7 @@ impl FileOpErrorKind {
             Self::NameTooLong => msgid!("name too long"),
             Self::AlreadyExists => msgid!("already exists"),
             Self::VerifyFailed => msgid!("the copy did not match the original"),
+            Self::CloudAccess => msgid!("iCloud Drive access refused"),
             Self::Other => msgid!("could not be completed"),
         }
     }
@@ -93,10 +99,15 @@ impl FileOpErrorKind {
     /// the GPUI notification used to string-match into existence).
     pub fn advice(self) -> &'static str {
         match self {
-            Self::PermissionDenied => "Retry as administrator, or check the item's permissions.",
-            Self::Locked => {
-                "The file is open in another program. Close it and retry, or see what's using it."
+            Self::PermissionDenied => {
+                msgid!("Retry as administrator, or check the item's permissions.")
             }
+            Self::Locked => msgid!(
+                "The file is open in another program. Close it and retry, or see what's using it."
+            ),
+            Self::CloudAccess => msgid!(
+                "The item is synced by iCloud Drive. Allow Ferail to access iCloud Drive in System Settings, Privacy & Security, Files and Folders, or move it to the Trash from Finder."
+            ),
             Self::NotFound => {
                 msgid!("The item may have moved or been deleted. Refresh the folder and try again.")
             }
@@ -162,6 +173,17 @@ impl FileOpError {
     }
 
     /// A non-`io::Error` failure (e.g. "no free name") with an explicit kind.
+    /// [`from_io`](Self::from_io) for a failed move to the Trash: a permission
+    /// denial on an item iCloud Drive syncs becomes
+    /// [`FileOpErrorKind::CloudAccess`]. Touches the disk: call it on a worker.
+    pub fn from_trash_io(err: &std::io::Error, path: &Path) -> Self {
+        let mut e = Self::from_io(err, path);
+        if e.kind == FileOpErrorKind::PermissionDenied && is_cloud_synced(path) {
+            e.kind = FileOpErrorKind::CloudAccess;
+        }
+        e
+    }
+
     pub fn other(path: &Path, kind: FileOpErrorKind, raw: impl Into<String>) -> Self {
         FileOpError {
             kind,
@@ -186,6 +208,34 @@ impl fmt::Display for FileOpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.path.display(), self.raw)
     }
+}
+
+/// Whether a File Provider extension (iCloud Drive, including a synced
+/// Desktop and Documents, or a CloudStorage provider) manages `path`: it lies
+/// under `~/Library/Mobile Documents` or `~/Library/CloudStorage`, or one of
+/// its folders up to the home folder carries the file-provider domain xattr.
+/// Reads xattrs: worker thread only.
+#[cfg(target_os = "macos")]
+pub fn is_cloud_synced(path: &Path) -> bool {
+    ferail_core::path_guard::assert_off_ui_thread("is_cloud_synced");
+    let home = crate::paths::home_dir();
+    if path.starts_with(home.join("Library/Mobile Documents"))
+        || path.starts_with(home.join("Library/CloudStorage"))
+    {
+        return true;
+    }
+    if !path.starts_with(&home) {
+        return false;
+    }
+    path.ancestors()
+        .skip(1)
+        .take_while(|dir| *dir != home)
+        .any(|dir| matches!(xattr::get(dir, "com.apple.file-provider-domain-id"), Ok(Some(_))))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn is_cloud_synced(_path: &Path) -> bool {
+    false
 }
 
 fn classify_io_kind(err: &std::io::Error) -> FileOpErrorKind {
@@ -2170,6 +2220,7 @@ mod tests {
         // The predicates the GPUI layer gates retry/escalation on.
         assert!(FileOpErrorKind::PermissionDenied.is_elevation_recoverable());
         assert!(!FileOpErrorKind::Locked.is_elevation_recoverable());
+        assert!(!FileOpErrorKind::CloudAccess.is_elevation_recoverable());
         assert!(FileOpErrorKind::Locked.is_lock());
         assert!(of(libc::EACCES).os_code.is_some());
     }

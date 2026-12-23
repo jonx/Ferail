@@ -8,6 +8,17 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **A clearer message when a file synced by iCloud Drive won't go to the
+  Trash.** A synced Desktop or Documents folder sends deleted files to the
+  iCloud Trash, which macOS guards with its own iCloud Drive permission. The
+  failure used to suggest retrying as administrator, which does not help.
+  It now names the setting to change, System Settings, Privacy & Security,
+  Files and Folders, and offers no administrator retry. The administrator
+  button of other trash failures is shorter and no longer cut off in
+  French, and the advice under the failure list is translated.
+- **Disk Usage reports trash failures like a file tab.** The same per-item
+  report, with the administrator retry when it can help.
+
 ## 0.8.8 - 2026-12-21
 
 - **Disk Usage: right-click the largest-files list.** Each file in the list

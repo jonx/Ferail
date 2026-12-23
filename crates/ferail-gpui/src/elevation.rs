@@ -203,6 +203,7 @@ fn kind_name(k: FileOpErrorKind) -> &'static str {
         FileOpErrorKind::NameTooLong => "NameTooLong",
         FileOpErrorKind::AlreadyExists => "AlreadyExists",
         FileOpErrorKind::VerifyFailed => "VerifyFailed",
+        FileOpErrorKind::CloudAccess => "CloudAccess",
         FileOpErrorKind::Other => "Other",
     }
 }
@@ -216,6 +217,7 @@ fn kind_from_name(s: &str) -> FileOpErrorKind {
         "NameTooLong" => FileOpErrorKind::NameTooLong,
         "AlreadyExists" => FileOpErrorKind::AlreadyExists,
         "VerifyFailed" => FileOpErrorKind::VerifyFailed,
+        "CloudAccess" => FileOpErrorKind::CloudAccess,
         _ => FileOpErrorKind::Other,
     }
 }

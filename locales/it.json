@@ -5,6 +5,10 @@
   "english_name": "Italian",
   "strings": {
     "\"final report\"": "\"relazione finale\"",
+    "Retry as administrator, or check the item's permissions.": "Riprova come amministratore, oppure controlla i permessi dell'elemento.",
+    "The file is open in another program. Close it and retry, or see what's using it.": "Il file è aperto in un altro programma. Chiudilo e riprova, oppure verifica chi lo sta usando.",
+    "The item is synced by iCloud Drive. Allow Ferail to access iCloud Drive in System Settings, Privacy & Security, Files and Folders, or move it to the Trash from Finder.": "L'elemento è sincronizzato da iCloud Drive. Consenti a Ferail di accedere a iCloud Drive in Impostazioni di Sistema, Privacy e sicurezza, File e cartelle, oppure spostalo nel Cestino dal Finder.",
+    "iCloud Drive access refused": "accesso a iCloud Drive negato",
     "“{name}” already exists here. Nothing was extracted. Extract to a folder instead.": "“{name}” esiste già qui. Non è stato estratto nulla. Estrai invece in una cartella.",
     "#{group} · {location}": "#{group} · {location}",
     "(empty file)": "(file vuoto)",
@@ -762,7 +766,6 @@
     "Move to Other Pane": "Sposta nell’altro pannello",
     "Move to Recycle Bin": "Sposta nel cestino",
     "Move to Trash": "Sposta nel cestino",
-    "Move to Trash as administrator…": "Sposta nel cestino come amministratore…",
     "Move to Trash failed: {detail}": "Spostamento nel cestino non riuscito: {detail}",
     "Moved items back": "Elementi riportati al loro posto",
     "Moved {n} duplicate to Trash": {
@@ -1407,7 +1410,6 @@
     "Trash is already empty": "Il cestino è già vuoto",
     "Trash marked": "Sposta nel cestino i selezionati",
     "Trash {n} marked": "Sposta nel cestino i selezionati ({n})",
-    "Trashed {ok}, {failed} failed: {detail}": "Spostati nel cestino: {ok}; non riusciti: {failed}: {detail}",
     "Trashing {n} duplicate": {
       "one": "Spostamento di {n} duplicato nel cestino",
       "other": "Spostamento di {n} duplicati nel cestino"

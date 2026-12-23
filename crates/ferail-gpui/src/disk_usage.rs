@@ -4161,7 +4161,7 @@ impl DiskUsageView {
                 .background_executor()
                 .spawn(async move {
                     let mut ok = 0usize;
-                    let mut failed: Vec<String> = Vec::new();
+                    let mut failed: Vec<ferail_fs_native::file_ops::FileOpError> = Vec::new();
                     let mut parents: Vec<PathBuf> = Vec::new();
                     for (path, _, _) in &items {
                         match ferail_fs_native::move_to_trash(path) {
@@ -4174,7 +4174,9 @@ impl DiskUsageView {
                                     }
                                 }
                             }
-                            Err(e) => failed.push(format!("{}: {e}", path.display())),
+                            Err(e) => failed.push(
+                                ferail_fs_native::file_ops::FileOpError::from_trash_io(&e, path),
+                            ),
                         }
                     }
                     (ok, failed, parents)
@@ -4190,7 +4192,7 @@ impl DiskUsageView {
                     }
                 });
             }
-            if let (Some(shell), false) = (shell, parents.is_empty()) {
+            if let (Some(shell), false) = (&shell, parents.is_empty()) {
                 if let Some(shell) = shell.upgrade() {
                     shell.update(cx, |shell, cx| {
                         shell.reload_tabs_matching_paths(&parents, cx);
@@ -4202,18 +4204,33 @@ impl DiskUsageView {
                     let msg = trn!("Moved {n} item to Trash", "Moved {n} items to Trash", ok);
                     window.push_notice(Notification::success(msg), cx);
                 } else {
-                    window.push_notice(
-                        crate::shell::error_notification(
-                            tr!(
-                                "Trashed {ok}, {failed} failed: {detail}",
-                                ok = format_count(ok as u64),
-                                failed = format_count(failed.len() as u64),
-                                detail = failed.first().cloned().unwrap_or_default()
-                            )
-                            .to_string(),
+                    // The same report and administrator retry as Move to
+                    // Trash in a file tab.
+                    let summary =
+                        crate::shell::file_op_failure_report(&tr!("Move to Trash"), ok, 0, &failed);
+                    let detail = failed
+                        .iter()
+                        .map(|f| f.to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let copy_detail = format!("{summary}\n\n{detail}");
+                    let note = match shell {
+                        Some(shell) => crate::shell::trash_failure_notification(
+                            summary,
+                            copy_detail,
+                            crate::shell::TrashRetry {
+                                shell,
+                                sources: failed
+                                    .iter()
+                                    .filter(|f| f.kind.is_elevation_recoverable())
+                                    .map(|f| f.path.clone())
+                                    .collect(),
+                                delete: false,
+                            },
                         ),
-                        cx,
-                    );
+                        None => crate::shell::error_notification(copy_detail),
+                    };
+                    window.push_notice(note, cx);
                 }
             });
         })

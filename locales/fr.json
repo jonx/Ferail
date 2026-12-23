@@ -5,6 +5,10 @@
   "name": "Français",
   "strings": {
     "\"final report\"": "\"rapport final\"",
+    "Retry as administrator, or check the item's permissions.": "Réessayez en tant qu'administrateur, ou vérifiez les autorisations de l'élément.",
+    "The file is open in another program. Close it and retry, or see what's using it.": "Le fichier est ouvert dans un autre programme. Fermez-le et réessayez, ou voyez qui l'utilise.",
+    "The item is synced by iCloud Drive. Allow Ferail to access iCloud Drive in System Settings, Privacy & Security, Files and Folders, or move it to the Trash from Finder.": "L'élément est synchronisé par iCloud Drive. Autorisez Ferail à accéder à iCloud Drive dans Réglages Système, Confidentialité et sécurité, Fichiers et dossiers, ou placez-le dans la corbeille depuis le Finder.",
+    "iCloud Drive access refused": "accès à iCloud Drive refusé",
     "“{name}” already exists here. Nothing was extracted. Extract to a folder instead.": "« {name} » existe déjà ici. Rien n’a été extrait. Extrayez plutôt dans un dossier.",
     "#{group} · {location}": "#{group} · {location}",
     "(empty file)": "(fichier vide)",
@@ -837,7 +841,6 @@
     "Move to Other Pane": "Déplacer vers l’autre volet",
     "Move to Recycle Bin": "Déplacer vers la corbeille",
     "Move to Trash": "Déplacer vers la corbeille",
-    "Move to Trash as administrator…": "Déplacer vers la corbeille en tant qu'administrateur…",
     "Move to Trash failed: {detail}": "Échec du déplacement vers la corbeille : {detail}",
     "Moved items back": "Éléments remis en place",
     "Moved {n} duplicate to Trash": {
@@ -1531,7 +1534,6 @@
     "Trash is already empty": "La corbeille est déjà vide",
     "Trash marked": "Mettre la sélection à la corbeille",
     "Trash {n} marked": "Mettre {n} éléments à la corbeille",
-    "Trashed {ok}, {failed} failed: {detail}": "{ok} mis à la corbeille, échec de {failed} : {detail}",
     "Trashing {n} duplicate": {
       "one": "Mise à la corbeille de {n} doublon",
       "other": "Mise à la corbeille de {n} doublons"

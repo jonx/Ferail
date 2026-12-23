@@ -693,7 +693,6 @@
     "Move to Other Pane": "Przenieś do drugiego panelu",
     "Move to Recycle Bin": "Przenieś do Kosza",
     "Move to Trash": "Przenieś do Kosza",
-    "Move to Trash as administrator…": "Przenieś do Kosza jako administrator…",
     "Move to Trash failed: {detail}": "Przeniesienie do Kosza nie powiodło się: {detail}",
     "Moved items back": "Przywrócono przeniesione elementy",
     "Moved {n} duplicate to Trash": {
@@ -1020,6 +1019,7 @@
     "Results view": "Widok wyników",
     "Retry": "Ponów",
     "Retry as administrator failed: {detail}": "Ponowna próba jako administrator nie powiodła się: {detail}",
+    "Retry as administrator, or check the item's permissions.": "Spróbuj ponownie jako administrator lub sprawdź uprawnienia elementu.",
     "Retry as administrator…": "Ponów jako administrator…",
     "Reveal": "Pokaż",
     "Reveal in Explorer": "Pokaż w Eksploratorze",
@@ -1242,7 +1242,9 @@
     "The comparison will appear when calculation finishes.": "Porównanie pojawi się po zakończeniu obliczeń.",
     "The converted archive name must be a single non-empty filename.": "Nazwa skonwertowanego archiwum musi być pojedynczą, niepustą nazwą pliku.",
     "The destination is read-only. Choose a writable folder or change the volume's permissions.": "Lokalizacja docelowa jest tylko do odczytu. Wybierz folder z prawami zapisu lub zmień uprawnienia woluminu.",
+    "The file is open in another program. Close it and retry, or see what's using it.": "Plik jest otwarty w innym programie. Zamknij go i spróbuj ponownie albo sprawdź, co go używa.",
     "The highlight behind selected files in the list and grid. Clear it to follow the theme's blue.": "Podświetlenie za zaznaczonymi plikami na liście i w siatce. Wyczyść je, aby zastosować niebieski kolor motywu.",
+    "The item is synced by iCloud Drive. Allow Ferail to access iCloud Drive in System Settings, Privacy & Security, Files and Folders, or move it to the Trash from Finder.": "Element jest synchronizowany przez iCloud Drive. Zezwól Ferail na dostęp do iCloud Drive w Ustawieniach systemowych, Prywatność i ochrona, Pliki i foldery, albo przenieś go do Kosza z Findera.",
     "The item may have moved or been deleted. Refresh the folder and try again.": "Element mógł zostać przeniesiony lub usunięty. Odśwież folder i spróbuj ponownie.",
     "The name must be a single non-empty filename.": "Nazwa musi być pojedynczą, niepustą nazwą pliku.",
     "The other pane is not showing a folder.": "Drugi panel nie pokazuje folderu.",
@@ -1303,7 +1305,6 @@
     "Trash is already empty": "Kosz jest już pusty",
     "Trash marked": "Przenieś zaznaczone do Kosza",
     "Trash {n} marked": "Przenieś {n} zaznaczonych do Kosza",
-    "Trashed {ok}, {failed} failed: {detail}": "Przeniesiono do Kosza: {ok}, nie powiodło się: {failed}: {detail}",
     "Trashing {n} duplicate": {
       "one": "Przenoszenie {n} duplikatu do Kosza",
       "other": "Przenoszenie {n} duplikatów do Kosza"
@@ -1418,6 +1419,7 @@
     "first strong isolate": "izolat pierwszego silnego znaku",
     "folder not found": "nie znaleziono folderu",
     "iCloud Drive": "iCloud Drive",
+    "iCloud Drive access refused": "odmowa dostępu do iCloud Drive",
     "ideographic space": "spacja ideograficzna",
     "in": "w",
     "in use by another program": "używany przez inny program",

@@ -5,6 +5,10 @@
   "name": "Deutsch",
   "strings": {
     "\"final report\"": "\"Abschlussbericht\"",
+    "Retry as administrator, or check the item's permissions.": "Als Administrator erneut versuchen oder die Berechtigungen des Objekts prüfen.",
+    "The file is open in another program. Close it and retry, or see what's using it.": "Die Datei ist in einem anderen Programm geöffnet. Schließen Sie sie und versuchen Sie es erneut, oder sehen Sie nach, was sie verwendet.",
+    "The item is synced by iCloud Drive. Allow Ferail to access iCloud Drive in System Settings, Privacy & Security, Files and Folders, or move it to the Trash from Finder.": "Das Objekt wird von iCloud Drive synchronisiert. Erlauben Sie Ferail den Zugriff auf iCloud Drive unter Systemeinstellungen, Datenschutz & Sicherheit, Dateien und Ordner, oder legen Sie es im Finder in den Papierkorb.",
+    "iCloud Drive access refused": "Zugriff auf iCloud Drive verweigert",
     "“{name}” already exists here. Nothing was extracted. Extract to a folder instead.": "„{name}“ ist hier bereits vorhanden. Es wurde nichts entpackt. Entpacken Sie stattdessen in einen Ordner.",
     "#{group} · {location}": "#{group} · {location}",
     "(empty file)": "(leere Datei)",
@@ -837,7 +841,6 @@
     "Move to Other Pane": "In anderen Bereich bewegen",
     "Move to Recycle Bin": "In den Papierkorb verschieben",
     "Move to Trash": "In den Papierkorb legen",
-    "Move to Trash as administrator…": "Als Administrator in den Papierkorb legen …",
     "Move to Trash failed: {detail}": "In den Papierkorb legen fehlgeschlagen: {detail}",
     "Moved items back": "Objekte zurückbewegt",
     "Moved {n} duplicate to Trash": {
@@ -1531,7 +1534,6 @@
     "Trash is already empty": "Der Papierkorb ist bereits leer",
     "Trash marked": "Markierte in den Papierkorb",
     "Trash {n} marked": "{n} markierte in den Papierkorb",
-    "Trashed {ok}, {failed} failed: {detail}": "{ok} in den Papierkorb gelegt, {failed} fehlgeschlagen: {detail}",
     "Trashing {n} duplicate": {
       "one": "{n} Duplikat wird in den Papierkorb gelegt",
       "other": "{n} Duplikate werden in den Papierkorb gelegt"

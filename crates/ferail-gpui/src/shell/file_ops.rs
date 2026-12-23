@@ -3159,8 +3159,9 @@ impl Shell {
                             // Trashed, but the resulting URL wasn't
                             // reported: done, just not undoable.
                             Ok(None) => done += 1,
-                            Err(e) => failures
-                                .push(ferail_fs_native::file_ops::FileOpError::from_io(&e, path)),
+                            Err(e) => failures.push(
+                                ferail_fs_native::file_ops::FileOpError::from_trash_io(&e, path),
+                            ),
                         }
                     }
                     (pairs, done, failures)

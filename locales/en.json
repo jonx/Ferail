@@ -836,7 +836,6 @@
     "Move to Other Pane": "Move to Other Pane",
     "Move to Recycle Bin": "Move to Recycle Bin",
     "Move to Trash": "Move to Trash",
-    "Move to Trash as administrator…": "Move to Trash as administrator…",
     "Move to Trash failed: {detail}": "Move to Trash failed: {detail}",
     "Moved items back": "Moved items back",
     "Moved {n} duplicate to Trash": {
@@ -1211,6 +1210,7 @@
     "Results view": "Results view",
     "Retry": "Retry",
     "Retry as administrator failed: {detail}": "Retry as administrator failed: {detail}",
+    "Retry as administrator, or check the item's permissions.": "Retry as administrator, or check the item's permissions.",
     "Retry as administrator…": "Retry as administrator…",
     "Reveal": "Reveal",
     "Reveal in Explorer": "Reveal in Explorer",
@@ -1460,7 +1460,9 @@
     "The converted archive name must be a single non-empty filename.": "The converted archive name must be a single non-empty filename.",
     "The destination is read-only. Choose a writable folder or change the volume's permissions.": "The destination is read-only. Choose a writable folder or change the volume's permissions.",
     "The faulty copy was removed and the original kept. Check the destination disk, then try again.": "The faulty copy was removed and the original kept. Check the destination disk, then try again.",
+    "The file is open in another program. Close it and retry, or see what's using it.": "The file is open in another program. Close it and retry, or see what's using it.",
     "The highlight behind selected files in the list and grid. Clear it to follow the theme's blue.": "The highlight behind selected files in the list and grid. Clear it to follow the theme's blue.",
+    "The item is synced by iCloud Drive. Allow Ferail to access iCloud Drive in System Settings, Privacy & Security, Files and Folders, or move it to the Trash from Finder.": "The item is synced by iCloud Drive. Allow Ferail to access iCloud Drive in System Settings, Privacy & Security, Files and Folders, or move it to the Trash from Finder.",
     "The item may have moved or been deleted. Refresh the folder and try again.": "The item may have moved or been deleted. Refresh the folder and try again.",
     "The last folder and the tabs to reopen at the next launch.": "The last folder and the tabs to reopen at the next launch.",
     "The metadata database is not available, so there are no recorded checksums to compare with.": "The metadata database is not available, so there are no recorded checksums to compare with.",
@@ -1530,7 +1532,6 @@
     "Trash is already empty": "Trash is already empty",
     "Trash marked": "Trash marked",
     "Trash {n} marked": "Trash {n} marked",
-    "Trashed {ok}, {failed} failed: {detail}": "Trashed {ok}, {failed} failed: {detail}",
     "Trashing {n} duplicate": {
       "one": "Trashing {n} duplicate",
       "other": "Trashing {n} duplicates"
@@ -1685,6 +1686,7 @@
     "first strong isolate": "first strong isolate",
     "folder not found": "folder not found",
     "iCloud Drive": "iCloud Drive",
+    "iCloud Drive access refused": "iCloud Drive access refused",
     "ideographic space": "ideographic space",
     "in": "in",
     "in use by another program": "in use by another program",
