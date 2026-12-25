@@ -140,7 +140,7 @@ gpui-fps = { version = "=0.7.1" }
 [patch.crates-io]
 # Shared platform feature vocabulary must also resolve on non-AROS hosts.
 # The public fork keeps the snapshot API; local AROS config may select its checkout.
-gpui-pre-platform = { git = "https://github.com/pomaros/gpui-aros", rev = "3d053f00486de6b07f8fe19dfcfc927105294f2c" }
+gpui-pre-platform = { git = "https://github.com/pomaros/gpui-aros", rev = "221d64abdcf5b9e3f4d3441eff74eff4a02ffbca" }
 # GPUI promotes native file drags on macOS/Wayland, but its Windows backend
 # leaves the platform hooks disabled. This narrow Apache-2.0 fork adds the
 # missing Shell/OLE handoff; see vendor/gpui_windows/README.md.
