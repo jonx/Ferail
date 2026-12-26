@@ -122,9 +122,9 @@ cd Ferail
 cargo run --bin ferail-gpui
 ```
 
-The **first** build clones `gpui` / `gpui-component` from git and compiles a
-large dependency tree: expect several minutes and a lot of crates. This is
-normal and happens once; later builds are incremental and fast.
+The **first** build fetches the dependencies pinned in `Cargo.lock` and
+compiles a large dependency tree. Expect several minutes; later builds are
+incremental.
 
 A window opens onto your home folder. You're running Ferail.
 
@@ -284,9 +284,8 @@ cargo run --bin ferail-gpui -- --reset-db <scope>            # reset local metad
 
 ## Troubleshooting
 
-- **First build takes forever.** Expected: it's compiling `gpui` and the git
-  dependency tree from source the first time. Incremental builds afterward are
-  quick. Don't delete `Cargo.lock`; it pins the reproducible set.
+- **First build takes forever.** Expected: see [Build & run](#3-build--run).
+  Keep the committed `Cargo.lock`.
 - **macOS: folders show "Access required."** You're running the loose binary,
   which can't prompt. Build and run the bundle
   ([step 5](#5-macos-the-signed-app-bundle)).
