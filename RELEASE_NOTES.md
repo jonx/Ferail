@@ -9,6 +9,9 @@
   lives in, and the usual commands work there: compress them into one
   archive, copy, move, rename, trash. Stashing moves nothing, the list is
   kept between sessions, and clicking an empty Stash explains it.
+
+  ![The Stash row in the sidebar and its listing, with the folder of each item](https://raw.githubusercontent.com/jonx/Ferail/b2d533c0217931bbc4cbcc1d7c945c5220a4a93f/docs/images/releases/0.8.9/stash.png)
+
 - **See when a folder was active, and jump to a day.** The new calendar
   button in the toolbar (also **View ▸ Activity Calendar**) puts a year of
   days above the list, more in a wide window, each one greener the more items were last modified
@@ -18,6 +21,9 @@
   years. With Include Subfolders it covers the whole tree, and fills in
   while a large tree is still being read. It shows the last change of each
   item, not every change it ever had.
+
+  ![The activity calendar above a folder shown with its subfolders](https://raw.githubusercontent.com/jonx/Ferail/b2d533c0217931bbc4cbcc1d7c945c5220a4a93f/docs/images/releases/0.8.9/calendar.png)
+
 - **See the shape of a sound in the preview pane.** Select an MP3, M4A, FLAC,
   OGG, WAV or AIFF file and its waveform appears above the cover, so quiet
   intros, silences and loud passages show before you play anything. Recordings
@@ -66,6 +72,14 @@
   French, and the advice under the failure list is translated.
 - **Disk Usage reports trash failures like a file tab.** The same per-item
   report, with the administrator retry when it can help.
+
+## In case you missed it: Mini Mode
+
+Since 0.8.7, **Window ▸ Mini Mode** shrinks Ferail to a small window that
+shows your volumes and how full they are, and takes dropped folders as
+shortcuts.
+
+![Mini Mode: volumes with their fill level](https://raw.githubusercontent.com/jonx/Ferail/b2d533c0217931bbc4cbcc1d7c945c5220a4a93f/docs/images/releases/0.8.9/mini-mode.png)
 
 ## Before updating
 
