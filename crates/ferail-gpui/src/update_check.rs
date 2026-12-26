@@ -1455,7 +1455,7 @@ fn other_platform_release_row(release: &OtherPlatformRelease, cx: &App) -> impl 
 /// Seed the global with a named state and open the dialog: the
 /// `--update-dialog <state>` screenshot flag's backend. Pure UI: no
 /// network, no filesystem. States mirror the machine above.
-pub fn seed_dialog_for_screenshot(state: &str, cx: &mut App) {
+pub fn seed_dialog_for_screenshot(state: &str, notes: Option<String>, cx: &mut App) {
     // "live" runs the real check against GitHub: the one state that
     // needs the network; used to verify the whole pipe end to end.
     if state == "live" {
@@ -1475,12 +1475,14 @@ pub fn seed_dialog_for_screenshot(state: &str, cx: &mut App) {
             ReleaseNotes {
                 version: "9.9.9".to_string(),
                 title: "Ferail 9.9.9 - sample release".to_string(),
-                body: "- **Sample notes** for the screenshot harness: this text \
-                       is what the GitHub release page says.\n\
-                       - A second bullet with `inline code` and a \
-                       [link](https://github.com/jonx/Ferail/releases).\n\
-                       - Fixed: something that used to be wrong."
-                    .to_string(),
+                body: notes.unwrap_or_else(|| {
+                    "- **Sample notes** for the screenshot harness: this text \
+                     is what the GitHub release page says.\n\
+                     - A second bullet with `inline code` and a \
+                     [link](https://github.com/jonx/Ferail/releases).\n\
+                     - Fixed: something that used to be wrong."
+                        .to_string()
+                }),
                 date: Some("2026-12-31".to_string()),
             },
             ReleaseNotes {

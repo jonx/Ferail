@@ -148,6 +148,9 @@ pub struct Args {
     /// (checking / uptodate / elsewhere / available / noasset / downloading /
     /// done / failed): pure UI, no network (docs/features/UPDATES.md).
     pub update_dialog: Option<String>,
+    /// `--update-notes FILE`: Markdown shown as the newest release's notes
+    /// in `--update-dialog`, in place of the sample text.
+    pub update_notes: Option<String>,
     /// Push a fake toast with the given message. Lands in Stage 5.
     pub simulate_toast: Option<String>,
     /// Show the footer progress strip: <0 → indeterminate, ≥0 →
@@ -467,6 +470,9 @@ pub fn parse_args() -> Args {
             "--new-archive" => args.new_archive = true,
             "--go-to-folder" => args.go_to_folder = true,
             "--update-dialog" => args.update_dialog = iter.next(),
+            "--update-notes" => {
+                args.update_notes = iter.next().and_then(|p| std::fs::read_to_string(p).ok())
+            }
             "--simulate-toast" => args.simulate_toast = iter.next(),
             "--simulate-progress" => {
                 args.simulate_progress = Some(
@@ -1397,6 +1403,7 @@ struct ShellArgs {
     new_archive: bool,
     go_to_folder: bool,
     update_dialog: Option<String>,
+    update_notes: Option<String>,
     archive: Option<PathBuf>,
     archive_preview_row: Option<usize>,
     archive_convert: bool,
@@ -1505,6 +1512,7 @@ impl From<&Args> for ShellArgs {
             new_archive: a.new_archive,
             go_to_folder: a.go_to_folder,
             update_dialog: a.update_dialog.clone(),
+            update_notes: a.update_notes.clone(),
             archive: a.archive.clone(),
             archive_preview_row: a.archive_preview_row,
             archive_convert: a.archive_convert,
@@ -1813,7 +1821,11 @@ impl ShellArgs {
         }
         if let Some(state) = self.update_dialog.clone() {
             let _ = cx.update_window((*handle).into(), |_, _window, cx| {
-                crate::update_check::seed_dialog_for_screenshot(&state, cx);
+                crate::update_check::seed_dialog_for_screenshot(
+                    &state,
+                    self.update_notes.clone(),
+                    cx,
+                );
             });
         }
         if !self.paste_sources.is_empty() {

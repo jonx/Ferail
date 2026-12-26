@@ -117,7 +117,7 @@ look more interesting.
   `--properties-keys <list>` (keystrokes sent to the Get Info window once
   its record has landed, such as `f2 pause x enter pause`),
   `--rename`, `--new-folder`, `--shortcuts-help[-filter]`, `--simulate-toast`,
-  `--simulate-progress`, `--simulate-task-panel`, `--update-dialog <state>`
+  `--simulate-progress`, `--simulate-task-panel`, `--update-dialog <state>` (with `--update-notes <file>`, a Markdown file shown as the newest release's notes)
   (Software Update dialog seeded with `checking` / `uptodate` / `available` /
   `elsewhere` / `noasset` / `downloading` / `done` / `failed`: no network;
   `live` runs the real GitHub check, the one networked capture).
