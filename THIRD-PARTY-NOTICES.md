@@ -112,6 +112,17 @@ The rest of `unrar-rs` is Apache-2.0; that text is in
 
 ---
 
+## Audio decoding - `symphonia` (MPL-2.0)
+
+The preview pane's waveform links [`symphonia`](https://github.com/pdeljanov/Symphonia)
+0.6.1 and its codec and format crates, unmodified from crates.io. Pure Rust, no
+C, decoder only. They are covered by the
+[Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/); their source is
+available at the repository above and from crates.io at the versions pinned in
+[`Cargo.lock`](Cargo.lock).
+
+---
+
 ## Tree-sitter and its grammars (MIT / Apache-2.0)
 
 The inline syntax-highlighted code preview embeds **tree-sitter** and 35

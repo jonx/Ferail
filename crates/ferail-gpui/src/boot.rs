@@ -19,6 +19,7 @@ use crate::{
         OpenDiskUsage, OpenSelected, OpenSettings, PasteFiles, Refresh, RenameSelected,
         ResetSidebarOrder, RevealInFinder, Shell, ShowDesktop, ToggleFavoriteForTarget,
         ToggleFlatView, ToggleHidden, TogglePreview, ToggleSearchAsYouType, VerifyChecksums,
+        ToggleActivityCalendar,
     },
 };
 use ferail_core::commands::{CommandId, find};
@@ -891,6 +892,17 @@ pub(crate) fn install_app_menus(cx: &mut App) {
         )
         .checked(crate::feature_settings::search_as_you_type()),
     );
+    view_items.push(
+        MenuItem::action(
+            title("view.activity_calendar", "Activity Calendar"),
+            ToggleActivityCalendar,
+        )
+        .checked(crate::feature_settings::activity_calendar()),
+    );
+    view_items.push(MenuItem::action(
+        title("view.stash", "Show Stash"),
+        crate::shell::ShowStash,
+    ));
     view_items.push(MenuItem::action(
         title("view.save_search", "Save Search…"),
         crate::shell::SaveSearch,
@@ -1016,6 +1028,10 @@ pub(crate) fn install_app_menus(cx: &mut App) {
                 ),
                 MenuItem::separator(),
                 MenuItem::action(title("file.copy_path", "Copy Path"), CopyPath),
+                MenuItem::action(
+                    title("file.add_to_stash", "Add to Stash"),
+                    crate::shell::AddToStash,
+                ),
             ],
             disabled: false,
         },

@@ -516,7 +516,9 @@ Rules:
   refusal (cross-volume, non-APFS) leaves no partial and falls back to
   the copy path. **[mac]** for clone + copyfile.
 - **Move** renames on the same volume, with exclusive publication unless
-  replacement was requested. Across volumes a complete copy and a matching
+  replacement was requested. exFAT, FAT and some network shares have no
+  exclusive rename: there `rename_no_replace` takes the target name with an
+  exclusive create, then renames over its own placeholder. Across volumes a complete copy and a matching
   source inventory are required before deletion. The removal pass checks
   individual leaves and only removes empty directories.
 - **KeepBoth** resolves via the Finder convention already shipped for
@@ -587,10 +589,12 @@ Finder semantics, not Windows cut:
   it, and pushes a Remove Created undo. PNG, JPEG, GIF, WebP, SVG and ICO
   keep their bytes; TIFF and BMP are converted to PNG. Files win when both
   are present, because copying a file in Finder also puts its icon on the
-  pasteboard. The image comes through gpui's clipboard, so every platform
-  gets it; the write runs on the worker through
+  pasteboard, and so does plain text, except on Windows. The clipboard worker
+  reads the image in the same request as the file list, through each shell
+  crate's `clipboard_read_image` (on macOS, in the pasteboard helper process);
+  the write runs on the worker through
   `ferail_fs_native::file_ops::write_new_file`, which never replaces an
-  existing file.
+  existing file. AROS has no image paste.
 - With neither files nor an image on the pasteboard, Paste no-ops with a
   status notification. Move Paste takes files only.
 

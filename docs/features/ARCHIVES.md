@@ -412,10 +412,15 @@ source archive
 The worker snapshots the source before extraction and checks it again before
 creation. Any unsafe, linked, unsupported, duplicate, or otherwise skipped
 member aborts conversion instead of disappearing. It validates the new table
-of contents and file count, syncs the partial, and publishes with a hard link:
-publication is atomic and cannot clobber a name won by another process. Name
+of contents and file count, syncs the partial, and publishes with
+`rename_no_replace`, which cannot clobber a name won by another process. Name
 collisions choose `name 2.ext`, `name 3.ext`, and so on. Cancellation or any
 failure removes staging and the partial output through RAII cleanup.
+
+On exFAT, FAT and some network shares macOS stores extended attributes in
+`._` files, which would enter the new archive or replace members of that name.
+A probe in the staging directory detects this, and the members are then
+unpacked in the local temporary folder instead of beside the source.
 
 Archive comments, original compression methods, checksums, ACLs, ownership,
 extended attributes, sparse layout, signatures, and metadata unsupported by

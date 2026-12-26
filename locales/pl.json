@@ -26,6 +26,7 @@
     "About {app_name}": "O programie {app_name}",
     "Access": "Dostęp",
     "Access required": "Wymagany dostęp",
+    "Activity Calendar": "Kalendarz aktywności",
     "Activity trail": "Ślad aktywności",
     "Actual": "Rzeczywisty",
     "Actual Size": "Rozmiar rzeczywisty",
@@ -739,6 +740,7 @@
     "New name": "Nowa nazwa",
     "New password": "Nowe hasło",
     "Next Tab": "Następna karta",
+    "Next year": "Następny rok",
     "No active tasks.": "Brak aktywnych zadań.",
     "No activity recorded yet.": "Nie zarejestrowano jeszcze żadnej aktywności.",
     "No applications found": "Nie znaleziono aplikacji",
@@ -769,6 +771,7 @@
     "Not supported by {format} archives.": "Nieobsługiwane przez archiwum w formacie {format}.",
     "Nothing copied yet. Files you copy or cut appear here.": "Nic jeszcze nie skopiowano. Pliki, które skopiujesz lub wytniesz, pojawią się tutaj.",
     "Nothing could be read from the archive": "Nie udało się odczytać niczego z archiwum",
+    "Nothing modified on {date}": "Brak zmian {date}",
     "Nothing to save yet. Type in the filter field and press Enter to search, then save the results.": "Nie ma jeszcze czego zapisać. Wpisz tekst w polu filtra i naciśnij Enter, aby wyszukać, a potem zapisz wyniki.",
     "Nothing to undo": "Brak operacji do cofnięcia",
     "OK": "OK",
@@ -1698,6 +1701,42 @@
       "one": "{n} element jest ukryty lub odfiltrowany.",
       "other": "Wszystkie elementy są ukryte lub odfiltrowane ({n})."
     },
+    "{n} item modified on {date}": {
+      "one": "{n} element zmieniony {date}",
+      "other": "{n} elementów zmienionych {date}"
+    },
+    "Stash": "Stash",
+    "The Stash": "Stash",
+    "Show Stash": "Pokaż Stash",
+    "Empty Stash": "Opróżnij Stash",
+    "Add to Stash": "Dodaj do Stash",
+    "Remove from Stash": "Usuń ze Stash",
+    "Add to / Remove from Stash": "Dodaj do / usuń ze Stash",
+    "What Is the Stash?": "Czym jest Stash?",
+    "Already in the Stash": "Już w Stash",
+    "Listing the Stash": "Wyświetlanie Stash",
+    "Stash: drop items here to set them aside for a later action": "Stash: upuść tutaj elementy, aby odłożyć je do późniejszej akcji",
+    "A place to gather items from different folders, for one action later.": "Miejsce do zbierania elementów z różnych folderów na potrzeby późniejszej akcji.",
+    "Drop files and folders on Stash in the sidebar, or right-click them and choose Add to Stash.": "Upuść pliki i foldery na Stash na pasku bocznym albo kliknij je prawym przyciskiem i wybierz Dodaj do Stash.",
+    "Click Stash to see them together in one list, each with the folder it lives in.": "Kliknij Stash, aby zobaczyć je razem na jednej liście, każdy z folderem, w którym się znajduje.",
+    "Select them there and run any command: compress, copy, move, rename, trash.": "Zaznacz je tam i wykonaj dowolne polecenie: kompresuj, kopiuj, przenieś, zmień nazwę, przenieś do kosza.",
+    "Stashing moves and copies nothing: the Stash only remembers where the items are. It is kept until you empty it.": "Stash niczego nie przenosi ani nie kopiuje: zapamiętuje tylko, gdzie znajdują się elementy. Jest przechowywany, dopóki go nie opróżnisz.",
+    "Stash · {n} item": {
+      "one": "Stash · {n} element",
+      "other": "Stash · elementy: {n}"
+    },
+    "Stash: {n} item set aside": {
+      "one": "Stash: odłożono {n} element",
+      "other": "Stash: odłożone elementy: {n}"
+    },
+    "{n} item added to the Stash": {
+      "one": "Dodano {n} element do Stash",
+      "other": "Elementy dodane do Stash: {n}"
+    },
+    "{n} stashed item no longer exists and was removed from the Stash": {
+      "one": "{n} element w Stash już nie istnieje i został z niego usunięty",
+      "other": "Elementy w Stash, które już nie istnieją i zostały usunięte: {n}"
+    },
     "No visible items": "Brak widocznych elementów",
     "No volumes": "Brak woluminów",
     "Emptying Trash: {entries} deleted, {size} freed": "Opróżnianie kosza: usunięto {entries}, zwolniono {size}",
@@ -1886,6 +1925,7 @@
     "this is the English source catalog, not a translation": "to jest angielski katalog źródłowy, a nie tłumaczenie",
     "{error}; original item preserved at {path}": "{error}; oryginalny element zachowano w {path}",
     "{minutes} min {seconds} s": "{minutes} min {seconds} s",
+    "{month} {day}, {year}": "{day} {month} {year}",
     "{ms} ms": "{ms} ms",
     "{path} already exists": "{path} już istnieje",
     "Changes since the previous scan: available when this scan finishes": "Zmiany od poprzedniego skanowania: dostępne po zakończeniu tego skanowania",
@@ -1929,6 +1969,7 @@
     "No duplicates found": "Nie znaleziono duplikatów",
     "No folder changed noticeably": "Żaden folder nie zmienił się zauważalnie",
     "Previous scan {when}: {delta}": "Poprzednie skanowanie {when}: {delta}",
+    "Previous year": "Poprzedni rok",
     "Replace older files?": "Zastąpić starsze pliki?",
     "NTFS index (administrator)": "Indeks NTFS (administrator)",
     "NTFS index": "Indeks NTFS",

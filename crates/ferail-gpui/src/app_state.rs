@@ -285,6 +285,8 @@ pub struct AppState {
     pub mini_text_scale: Option<f32>,
     /// The folders dropped on the Mini Mode window, in the order shown.
     pub mini_shortcuts: Vec<PathBuf>,
+    /// The Stash: paths set aside for a later action, in the order added.
+    pub stash: Vec<PathBuf>,
     /// Whether the Recents feature is on at all. `None` == never set
     /// (defaults to `true`). Off hides the sidebar section and stops
     /// pushing folders into the recents cache; the Ant Trail keeps its
@@ -323,6 +325,9 @@ pub struct AppState {
     /// subfolders (after a short pause) instead of filtering the visible
     /// listing. `None` == never set (off).
     pub search_as_you_type: Option<bool>,
+    /// The activity calendar is shown above folder listings. `None` ==
+    /// never set (off).
+    pub activity_calendar: Option<bool>,
 
     // ---- Duplicate finder (docs/features/DUPLICATES.md) ----
     /// How duplicate results are presented: "grouped" (grouped rows in
@@ -586,6 +591,7 @@ fn parse(text: &str) -> AppState {
                 out.session_tabs.extend(decode_path(val))
             }
             "mini_shortcut" => out.mini_shortcuts.extend(decode_path(val)),
+            "stash" => out.stash.extend(decode_path(val)),
             "privacy_exclude_v2" => {
                 if let Some(path) = decode_path(val) {
                     out.privacy_excluded.push(path);
@@ -775,6 +781,9 @@ fn parse(text: &str) -> AppState {
             }
             "search_as_you_type" => {
                 out.search_as_you_type = parse_bool(val);
+            }
+            "activity_calendar" => {
+                out.activity_calendar = parse_bool(val);
             }
             "dupe_presentation" => {
                 let v = val.trim().to_lowercase();
@@ -1015,6 +1024,9 @@ fn serialize(state: &AppState) -> String {
     for folder in &state.mini_shortcuts {
         s.push_str(&format!("mini_shortcut={}\n", encode_path(folder)));
     }
+    for path in &state.stash {
+        s.push_str(&format!("stash={}\n", encode_path(path)));
+    }
     if let Some(b) = state.browse_enabled {
         s.push_str(&format!("browse_enabled={b}\n"));
     }
@@ -1047,6 +1059,9 @@ fn serialize(state: &AppState) -> String {
     }
     if let Some(b) = state.search_as_you_type {
         s.push_str(&format!("search_as_you_type={b}\n"));
+    }
+    if let Some(b) = state.activity_calendar {
+        s.push_str(&format!("activity_calendar={b}\n"));
     }
     if let Some(p) = &state.dupe_presentation {
         s.push_str(&format!("dupe_presentation={p}\n"));
@@ -1169,6 +1184,7 @@ mod tests {
             last_dir: Some(path.clone()),
             session_tabs: vec![path.clone()],
             mini_shortcuts: vec![path.clone(), PathBuf::from("/second")],
+            stash: vec![PathBuf::from("/stashed one"), path.clone()],
             privacy_excluded: vec![path],
             ..Default::default()
         };
@@ -1176,6 +1192,7 @@ mod tests {
         assert_eq!(decoded.last_dir, state.last_dir);
         assert_eq!(decoded.session_tabs, state.session_tabs);
         assert_eq!(decoded.mini_shortcuts, state.mini_shortcuts);
+        assert_eq!(decoded.stash, state.stash);
         assert_eq!(decoded.privacy_excluded, state.privacy_excluded);
         assert_eq!(decoded.remember_nothing, None);
         assert_eq!(

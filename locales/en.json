@@ -31,6 +31,7 @@
     "A fast, calm file explorer.": "A fast, calm file explorer.",
     "A name can’t be empty.": "A name can’t be empty.",
     "A newer Ferail {version} release exists for {platforms}.": "A newer Ferail {version} release exists for {platforms}.",
+    "A place to gather items from different folders, for one action later.": "A place to gather items from different folders, for one action later.",
     "AIFF audio": "AIFF audio",
     "AVI video": "AVI video",
     "About": "About",
@@ -38,6 +39,7 @@
     "About {app_name}": "About {app_name}",
     "Access": "Access",
     "Access required": "Access required",
+    "Activity Calendar": "Activity Calendar",
     "Activity trail": "Activity trail",
     "Actual": "Actual",
     "Actual Size": "Actual Size",
@@ -47,8 +49,10 @@
     "Add Folder…": "Add Folder…",
     "Add Separator": "Add Separator",
     "Add to / Remove from Favorites": "Add to / Remove from Favorites",
+    "Add to / Remove from Stash": "Add to / Remove from Stash",
     "Add to Archive": "Add to Archive",
     "Add to Favorites": "Add to Favorites",
+    "Add to Stash": "Add to Stash",
     "Added": "Added",
     "Added {n} item to {archive}": {
       "one": "Added {n} item to {archive}",
@@ -68,6 +72,7 @@
     "All but one": "All but one",
     "All categories": "All categories",
     "Allocated size on disk": "Allocated size on disk",
+    "Already in the Stash": "Already in the Stash",
     "Amiga disk image": "Amiga disk image",
     "Amiga executable": "Amiga executable",
     "Amiga icon": "Amiga icon",
@@ -192,6 +197,7 @@
     "Clear the filter to see them.": "Clear the filter to see them.",
     "Cleared: {what}": "Cleared: {what}",
     "Clearing quarantine…": "Clearing quarantine…",
+    "Click Stash to see them together in one list, each with the folder it lives in.": "Click Stash to see them together in one list, each with the folder it lives in.",
     "Click the video to sample a colour.": "Click the video to sample a colour.",
     "Clipboard": "Clipboard",
     "Cloning {n} duplicate": {
@@ -463,6 +469,7 @@
     "Downloads": "Downloads",
     "Drag folders here for quick access.": "Drag folders here for quick access.",
     "Draw photos, videos, and PDFs as their actual content in the file list and grid. Off uses generic type icons, lighter, since Quick Look never runs.": "Draw photos, videos, and PDFs as their actual content in the file list and grid. Off uses generic type icons, lighter, since Quick Look never runs.",
+    "Drop files and folders on Stash in the sidebar, or right-click them and choose Add to Stash.": "Drop files and folders on Stash in the sidebar, or right-click them and choose Add to Stash.",
     "Drop outside the archive to extract": "Drop outside the archive to extract",
     "Drop to add {n} item to the archive": {
       "one": "Drop to add {n} item to the archive",
@@ -516,6 +523,7 @@
       "other": "Emptied Trash: {n} items deleted, {size} freed"
     },
     "Empty": "Empty",
+    "Empty Stash": "Empty Stash",
     "Empty Trash": "Empty Trash",
     "Empty Trash?": "Empty Trash?",
     "Empty Trash…": "Empty Trash…",
@@ -768,6 +776,7 @@
     "Linux": "Linux",
     "List the folders you've opened recently in the sidebar, most recent first. Off hides the section and stops adding to it your Ant Trail heat is unaffected.": "List the folders you've opened recently in the sidebar, most recent first. Off hides the section and stops adding to it your Ant Trail heat is unaffected.",
     "List view": "List view",
+    "Listing the Stash": "Listing the Stash",
     "Loading preview…": "Loading preview…",
     "Loading…": "Loading…",
     "Local profile": "Local profile",
@@ -888,6 +897,7 @@
     "New password": "New password",
     "New since the previous scan": "New since the previous scan",
     "Next Tab": "Next Tab",
+    "Next year": "Next year",
     "No": "No",
     "No JPEG or TIFF photos found": "No JPEG or TIFF photos found",
     "No active tasks.": "No active tasks.",
@@ -932,6 +942,7 @@
     "Not supported by {format} archives.": "Not supported by {format} archives.",
     "Nothing copied yet. Files you copy or cut appear here.": "Nothing copied yet. Files you copy or cut appear here.",
     "Nothing could be read from the archive": "Nothing could be read from the archive",
+    "Nothing modified on {date}": "Nothing modified on {date}",
     "Nothing to save yet. Type in the filter field and press Enter to search, then save the results.": "Nothing to save yet. Type in the filter field and press Enter to search, then save the results.",
     "Nothing to undo": "Nothing to undo",
     "Nov": "Nov",
@@ -1062,6 +1073,7 @@
     "Preview this file?": "Preview this file?",
     "Previous Tab": "Previous Tab",
     "Previous scan {when}: {delta}": "Previous scan {when}: {delta}",
+    "Previous year": "Previous year",
     "Privacy": "Privacy",
     "Privacy protection is off: a shared report would include the paths shown here.": "Privacy protection is off: a shared report would include the paths shown here.",
     "Privacy protection is on: paths and file names are replaced before this activity is attached to a report.": "Privacy protection is on: paths and file names are replaced before this activity is attached to a report.",
@@ -1130,6 +1142,7 @@
     "Remove from Archive": "Remove from Archive",
     "Remove from Favorites": "Remove from Favorites",
     "Remove from Recents": "Remove from Recents",
+    "Remove from Stash": "Remove from Stash",
     "Remove the location data from every photo in {name} and its subfolders?": "Remove the location data from every photo in {name} and its subfolders?",
     "Remove the location data from {name}?": "Remove the location data from {name}?",
     "Remove the location data from {n} photo?": {
@@ -1301,6 +1314,7 @@
     "Select one checksum manifest to verify.": "Select one checksum manifest to verify.",
     "Select one file to generate its SHA-256.": "Select one file to generate its SHA-256.",
     "Select the first item when opening a folder": "Select the first item when opening a folder",
+    "Select them there and run any command: compress, copy, move, rename, trash.": "Select them there and run any command: compress, copy, move, rename, trash.",
     "Selection": "Selection",
     "Selection color": "Selection color",
     "Sep": "Sep",
@@ -1326,6 +1340,7 @@
     "Show Linux (WSL)": "Show Linux (WSL)",
     "Show Preview Pane": "Show Preview Pane",
     "Show Recents": "Show Recents",
+    "Show Stash": "Show Stash",
     "Show a preview and give keyboard navigation a starting point in newly opened folders.": "Show a preview and give keyboard navigation a starting point in newly opened folders.",
     "Show all": "Show all",
     "Show duplicates": "Show duplicates",
@@ -1416,6 +1431,17 @@
     "Starting the Linux distribution timed out.": "Starting the Linux distribution timed out.",
     "Starting the Linux distribution was cancelled.": "Starting the Linux distribution was cancelled.",
     "Starting…": "Starting…",
+    "Stash": "Stash",
+    "Stash · {n} item": {
+      "one": "Stash · {n} item",
+      "other": "Stash · {n} items"
+    },
+    "Stash: drop items here to set them aside for a later action": "Stash: drop items here to set them aside for a later action",
+    "Stash: {n} item set aside": {
+      "one": "Stash: {n} item set aside",
+      "other": "Stash: {n} items set aside"
+    },
+    "Stashing moves and copies nothing: the Stash only remembers where the items are. It is kept until you empty it.": "Stashing moves and copies nothing: the Stash only remembers where the items are. It is kept until you empty it.",
     "Stationery editing is not supported yet": "Stationery editing is not supported yet",
     "Stationery pad": "Stationery pad",
     "Status": "Status",
@@ -1449,6 +1475,7 @@
     "Text size": "Text size",
     "The Linux distribution could not be started.": "The Linux distribution could not be started.",
     "The NTFS index answers a name search on a local NTFS drive from the drive's own file table instead of reading every folder. It needs the administrator helper, which asks for permission once. Automatic uses the index only when Disk Usage has already started that helper, and the built-in walker otherwise.": "The NTFS index answers a name search on a local NTFS drive from the drive's own file table instead of reading every folder. It needs the administrator helper, which asks for permission once. Automatic uses the index only when Disk Usage has already started that helper, and the built-in walker otherwise.",
+    "The Stash": "The Stash",
     "The Windows context menu is not available for Linux files": "The Windows context menu is not available for Linux files",
     "The app's configuration lives here: the settings file, the metadata database (tags, visit history), and your language packs.": "The app's configuration lives here: the settings file, the metadata database (tags, visit history), and your language packs.",
     "The archive has no parent folder": "The archive has no parent folder",
@@ -1613,6 +1640,7 @@
     "Wait for the current archive save to finish.": "Wait for the current archive save to finish.",
     "WebP image": "WebP image",
     "Website": "Website",
+    "What Is the Stash?": "What Is the Stash?",
     "What's new": "What's new",
     "What's new since {version} ({n} release)": {
       "one": "What's new since {version} ({n} release)",
@@ -1770,6 +1798,7 @@
     "{location} · clone, no extra space": "{location} · clone, no extra space",
     "{location} · hard link": "{location} · hard link",
     "{minutes} min {seconds} s": "{minutes} min {seconds} s",
+    "{month} {day}, {year}": "{month} {day}, {year}",
     "{ms} ms": "{ms} ms",
     "{m} min ago": "{m} min ago",
     "{m} min {s} sec ago": "{m} min {s} sec ago",
@@ -1860,6 +1889,10 @@
       "one": "{n} item",
       "other": "{n} items"
     },
+    "{n} item added to the Stash": {
+      "one": "{n} item added to the Stash",
+      "other": "{n} items added to the Stash"
+    },
     "{n} item filtered out · {size}": {
       "one": "{n} item filtered out · {size}",
       "other": "All {n} items filtered out · {size}"
@@ -1871,6 +1904,10 @@
     "{n} item is hidden or filtered out.": {
       "one": "{n} item is hidden or filtered out.",
       "other": "All {n} items are hidden or filtered out."
+    },
+    "{n} item modified on {date}": {
+      "one": "{n} item modified on {date}",
+      "other": "{n} items modified on {date}"
     },
     "{n} item was already in the archive and was left alone: {names}": {
       "one": "{n} item was already in the archive and was left alone: {names}",
@@ -1923,6 +1960,10 @@
     "{n} similar-image group · {size} reclaimable": {
       "one": "{n} similar-image group · {size} reclaimable",
       "other": "{n} similar-image groups · {size} reclaimable"
+    },
+    "{n} stashed item no longer exists and was removed from the Stash": {
+      "one": "{n} stashed item no longer exists and was removed from the Stash",
+      "other": "{n} stashed items no longer exist and were removed from the Stash"
     },
     "{n} task running": {
       "one": "{n} task running",

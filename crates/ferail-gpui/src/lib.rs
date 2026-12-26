@@ -96,6 +96,7 @@ pub mod sidebar_layout;
 pub mod sidecar_preview;
 pub mod single_line_complete;
 pub mod special_folders;
+pub mod stash;
 pub mod splitter;
 pub mod status_bar;
 pub mod syntax_extra;
@@ -114,6 +115,7 @@ pub mod verify_view;
 pub mod video_poster;
 pub mod viewer;
 pub mod watchdog;
+pub mod waveform;
 pub mod window_cascade;
 
 /// Application identity every Ferail window advertises to the desktop

@@ -234,6 +234,15 @@ pub struct ProcessState {
     /// every navigate. In-memory so the sidebar render never touches
     /// SQLite.
     pub recents: RefCell<Vec<PathBuf>>,
+    /// The Stash, shared by every window. Change it through
+    /// `Shell::stash_*`, which also saves it and bumps `stash_rev`.
+    pub stash: RefCell<crate::stash::Stash>,
+    /// Bumped on every Stash change, so a window showing the Stash
+    /// listing can tell it is out of date.
+    pub stash_rev: Cell<u64>,
+    /// The Stash of this run is a stand-in (the screenshot harness set
+    /// it): changes to it are never saved over the user's own.
+    pub stash_ephemeral: Cell<bool>,
 
     /// Recents section disclosure state. Persisted in app_state
     /// (`recents_collapsed`), like the sidebar-collapsed flag.
@@ -250,6 +259,9 @@ pub struct ProcessState {
     /// Immediate NFO/checksum sidecars for recently previewed folders. Paths
     /// and hints are memory-only and evicted with the small preview cache.
     pub folder_sidecar_cache: RefCell<FolderSidecarCache>,
+
+    /// Audio waveforms for the preview pane (docs/features/MEDIA-TAGS.md).
+    pub waveform_cache: RefCell<crate::waveform::WaveformCache>,
 
     /// Cached mounted volumes, shared by every window.
     pub volumes: RefCell<Vec<VolumeInfo>>,
@@ -424,10 +436,15 @@ impl ProcessState {
             ant_visits: RefCell::new(HashMap::new()),
             ant_max: Cell::new(0),
             recents: RefCell::new(Vec::new()),
+            // The memoized state: boot has read it before any window opens.
+            stash: RefCell::new(crate::stash::Stash::new(crate::app_state::load().stash)),
+            stash_rev: Cell::new(0),
+            stash_ephemeral: Cell::new(false),
             recents_section_collapsed: Cell::new(false),
             preview_cache: RefCell::new(PreviewCache::new()),
             text_preview_cache: RefCell::new(TextPreviewCache::new()),
             folder_sidecar_cache: RefCell::new(FolderSidecarCache::new()),
+            waveform_cache: RefCell::default(),
             // Seeded EMPTY and filled asynchronously (start_volume_watch's
             // initial pass / fill_volumes_once): list_volumes touches every
             // drive root, and on Windows a dead mapped network drive makes

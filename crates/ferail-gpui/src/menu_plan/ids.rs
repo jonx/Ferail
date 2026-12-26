@@ -84,6 +84,10 @@ pub(crate) const OPEN_AS_ARCHIVE: CommandId = CommandId("file.open_as_archive");
 /// an id of its own.
 pub(crate) const TOGGLE_FAVORITE: CommandId = CommandId("file.toggle_favorite");
 
+/// One entry that reads Add to Stash in a folder and Remove from Stash in
+/// the Stash listing, for the reason [`TOGGLE_FAVORITE`] is one entry.
+pub(crate) const TOGGLE_STASH: CommandId = CommandId("file.toggle_stash");
+
 /// Hands the selection to the Windows Shell's own menu.
 ///
 /// Declared on every platform though only Windows builds the entry: the id
@@ -103,7 +107,7 @@ pub(crate) const EMPTY_TRASH: CommandId = CommandId("file.empty_trash");
 
 /// Every id above that is deliberately not a catalogue command.
 #[cfg(test)]
-const MENU_ONLY: [CommandId; 9] = [
+const MENU_ONLY: [CommandId; 10] = [
     EDIT_IN_SYSTEM_EDITOR,
     SLIDESHOW_FROM_HERE,
     SHOW_LOCK_HOLDERS,
@@ -111,13 +115,14 @@ const MENU_ONLY: [CommandId; 9] = [
     CONVERT_ARCHIVE,
     OPEN_AS_ARCHIVE,
     TOGGLE_FAVORITE,
+    TOGGLE_STASH,
     WINDOWS_CONTEXT_MENU,
     SELECT_ALL,
 ];
 
 /// Every id this module declares, for the checks below.
 #[cfg(test)]
-const ALL: [CommandId; 41] = [
+const ALL: [CommandId; 42] = [
     OPEN,
     OPEN_IN_NEW_TAB,
     EDIT,
@@ -155,6 +160,7 @@ const ALL: [CommandId; 41] = [
     CONVERT_ARCHIVE,
     OPEN_AS_ARCHIVE,
     TOGGLE_FAVORITE,
+    TOGGLE_STASH,
     WINDOWS_CONTEXT_MENU,
     SELECT_ALL,
     RESTORE_FROM_TRASH,

@@ -68,7 +68,11 @@ look more interesting.
   `--ui-scale`.
 - **Navigation**: `--navigate <path>` (repeatable; chaining seeds realistic
   ant-trail visit counts), `--new-tab <path>` (repeatable), `--tab <idx>`,
-  `--expand <path>` (unfurl the sidebar tree), `--show-hidden`.
+  `--expand <path>` (unfurl the sidebar tree), `--show-hidden`,
+  `--activity-calendar` (shows the [activity calendar](ACTIVITY_CALENDAR.md)
+  for this run, whatever the setting says), `--stash <path>` (repeatable;
+  the [Stash](STASH.md) of this run, which replaces the saved one and is
+  never saved), `--show-stash` (opens the Stash as a click on its row does).
 - **Split view**: open one with `--keys 'cmd-alt-s pause'`; an `o` prefix in
   `--click-rows` (`o3`, `o0:2`) aims the click at the pane that does not have
   the focus.
@@ -85,7 +89,8 @@ look more interesting.
 - **Live input simulation**: `--breadcrumb <text>` (enters Cmd+L edit mode and
   *types* through the completion provider), `--keys "<gpui keystrokes>"`
   (dispatched through the real window key path; `pause` token waits out async UI
-  between keys, and `focus-shell` hands focus back to the Shell the way closing
+  between keys, an `@x,y` token left-clicks a window point of the Shell and
+  `@x,y~x,y` presses on the first point and releases on the second, and `focus-shell` hands focus back to the Shell the way closing
   the macOS menu bar does after a menu command opens a dialog; a frame is drawn
   after every token, since the hidden capture window gets none of its own;
   windows other than the Shell, such as `--viewer`, take `--keys` too, plus a
@@ -98,7 +103,11 @@ look more interesting.
   `--settings`, pins the "Saved" confirmation for the capture),
   `--context-menu-background` (same synthesis aimed at the file-list body's
   midpoint, capturing the empty-space folder menu; point it at an empty
-  folder, or one whose rows stop above the midpoint), `--menu-hidden <spec>`
+  folder, or one whose rows stop above the midpoint), `--context-menu-at <x,y>`
+  (the same right-click at any window point, for a surface with no flag of its
+  own, such as a breadcrumb segment; an `@x,y` token in `--menu-keys` then
+  left-clicks a point, which is how a menu item is tested with the mouse),
+  `--menu-hidden <spec>`
   and `--menu-layout <spec>` (adopt a context-menu customization for this run
   only, in the `surface:id,id` / `surface:token,token` forms the settings file
   uses, `-` being a separator: a capture must neither read nor write the user's

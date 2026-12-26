@@ -30,6 +30,16 @@ actions!(
         /// Toggle whether typing in the filter field searches the current
         /// folder and its subfolders instead of filtering the listing.
         ToggleSearchAsYouType,
+        /// Show or hide the activity calendar above the listing.
+        ToggleActivityCalendar,
+        /// Set the selection aside in the Stash. Nothing is moved.
+        AddToStash,
+        /// Take the selection out of the Stash. The items stay on disk.
+        RemoveFromStash,
+        /// Forget everything in the Stash.
+        EmptyStash,
+        /// List the Stash in the active tab, or explain it when empty.
+        ShowStash,
         OpenSettings,
         CopyPath,
         /// Explicit-demand native Explorer context menu. On Windows this

@@ -7,6 +7,13 @@ use std::sync::{OnceLock, mpsc};
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 type Job = Box<dyn FnOnce() + Send>;
+/// Extension and untouched bytes of a clipboard image.
+type ClipboardImage = (&'static str, Vec<u8>);
+type Contents = (
+    Vec<PathBuf>,
+    ClipboardFileOperation,
+    Option<ClipboardImage>,
+);
 
 pub struct Request {
     sequence: u64,
@@ -63,13 +70,13 @@ impl Request {
         self.submit(move || write_files(&items, operation))
     }
 
+    /// The files on the clipboard or, with `or_image` and no file there, the
+    /// image.
     pub fn begin_read(
         self,
-    ) -> Result<
-        impl std::future::Future<Output = Result<(Vec<PathBuf>, ClipboardFileOperation), String>>,
-        String,
-    > {
-        self.submit(read_files)
+        or_image: bool,
+    ) -> Result<impl std::future::Future<Output = Result<Contents, String>>, String> {
+        self.submit(move || read_files(or_image))
     }
 }
 
@@ -85,8 +92,12 @@ fn write_files(items: &[(PathBuf, bool)], op: ClipboardFileOperation) -> Result<
 }
 
 #[cfg(windows)]
-fn read_files() -> Result<(Vec<PathBuf>, ClipboardFileOperation), String> {
-    Ok(platform_shell::clipboard_read_file_urls_with_operation())
+fn read_files(or_image: bool) -> Result<Contents, String> {
+    let (paths, operation) = platform_shell::clipboard_read_file_urls_with_operation();
+    let image = (or_image && paths.is_empty())
+        .then(platform_shell::clipboard_read_image)
+        .flatten();
+    Ok((paths, operation, image))
 }
 
 // NSPasteboard stays on an AppKit main thread in a short-lived helper.
@@ -134,10 +145,18 @@ fn write_files(items: &[(PathBuf, bool)], _op: ClipboardFileOperation) -> Result
 
 #[cfg(target_os = "macos")]
 #[allow(clippy::disallowed_methods)] // Dedicated clipboard worker.
-fn read_files() -> Result<(Vec<PathBuf>, ClipboardFileOperation), String> {
-    let reply = helper()?.arg("read").output().map_err(|e| e.to_string())?;
+fn read_files(or_image: bool) -> Result<Contents, String> {
+    let command = if or_image { "read-or-image" } else { "read" };
+    let reply = helper()?.arg(command).output().map_err(|e| e.to_string())?;
     if !reply.status.success() {
         return Err("Clipboard unavailable".into());
+    }
+    if let Some(image) = reply.stdout.strip_prefix(&[0]) {
+        return Ok((
+            Vec::new(),
+            ClipboardFileOperation::Copy,
+            Some(decode_image(image)?),
+        ));
     }
     let paths = reply
         .stdout
@@ -145,7 +164,24 @@ fn read_files() -> Result<(Vec<PathBuf>, ClipboardFileOperation), String> {
         .filter(|p| !p.is_empty())
         .map(|p| PathBuf::from(std::ffi::OsStr::from_bytes(p)))
         .collect();
-    Ok((paths, ClipboardFileOperation::Copy))
+    Ok((paths, ClipboardFileOperation::Copy, None))
+}
+
+// A reply that starts with a NUL is an image, since no path is empty: its
+// extension, another NUL, then its bytes.
+#[cfg(target_os = "macos")]
+fn decode_image(reply: &[u8]) -> Result<ClipboardImage, String> {
+    const EXTENSIONS: [&str; 9] = [
+        "png", "jpg", "webp", "gif", "svg", "bmp", "tiff", "ico", "pnm",
+    ];
+    let end = reply.iter().position(|b| *b == 0);
+    end.and_then(|end| {
+        let extension = EXTENSIONS
+            .into_iter()
+            .find(|e| e.as_bytes() == &reply[..end])?;
+        Some((extension, reply[end + 1..].to_vec()))
+    })
+    .ok_or_else(|| "Clipboard unavailable".into())
 }
 
 #[cfg(target_os = "macos")]
@@ -156,9 +192,17 @@ pub fn run_helper() -> std::io::Result<()> {
         .and_then(|s| s.into_string().ok())
         .as_deref()
     {
-        Some("read") => {
+        Some(command @ ("read" | "read-or-image")) => {
             let paths = platform_shell::clipboard_read_file_urls();
             let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+            if paths.is_empty() && command == "read-or-image" {
+                if let Some((extension, bytes)) = platform_shell::clipboard_read_image() {
+                    out.write_all(&[0])?;
+                    out.write_all(extension.as_bytes())?;
+                    out.write_all(&[0])?;
+                    out.write_all(&bytes)?;
+                }
+            }
             for path in paths {
                 out.write_all(path.as_os_str().as_bytes())?;
                 out.write_all(&[0])?;
@@ -186,5 +230,18 @@ pub fn run_helper() -> std::io::Result<()> {
                 .ok_or_else(|| Error::other("Clipboard unavailable"))
         }
         _ => Err(ErrorKind::InvalidInput.into()),
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[test]
+    fn an_image_reply_keeps_every_byte() {
+        assert_eq!(
+            super::decode_image(b"png\0a\0b\0"),
+            Ok(("png", b"a\0b\0".to_vec()))
+        );
+        assert!(super::decode_image(b"exe\0data").is_err());
+        assert!(super::decode_image(b"png").is_err());
     }
 }

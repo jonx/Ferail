@@ -70,6 +70,7 @@ impl ToolResultSurface {
                 config,
                 tag,
                 saved,
+                stash: false,
                 started: std::time::Instant::now(),
                 freshness: SearchFreshness::default(),
             }),
@@ -267,6 +268,8 @@ pub struct SearchMode {
     /// The saved search this surface shows, when it was opened from one
     /// or has just been saved.
     pub saved: Option<SavedSearchLink>,
+    /// This surface lists the Stash, not the results of a search.
+    pub stash: bool,
     /// When the pass that fills the listing started.
     pub started: std::time::Instant,
     /// How current the listing is, and the refresh pass in flight.
@@ -753,6 +756,9 @@ pub struct Tab {
     /// "N filtered out · X" chip, so the item count and size stay
     /// honest about the whole folder while a filter narrows the view.
     pub filter_summary: super::loading::FilterSummary,
+    /// Where this tab's activity calendar was last painted; its mouse
+    /// handlers map a position back to a day through it.
+    pub calendar_layout: super::calendar::BandLayoutCell,
     /// Screenshot-driver row index queued for selection once a
     /// streaming batch lands for this tab. Cleared on apply or on
     /// navigation. Internal/CLI use only.
@@ -923,6 +929,7 @@ impl Tab {
             git_branch: None,
             hidden_summary: Default::default(),
             filter_summary: Default::default(),
+            calendar_layout: Default::default(),
             pending_select_row: None,
             pending_select_rows: Vec::new(),
             pending_select_names: Vec::new(),

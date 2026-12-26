@@ -47,10 +47,21 @@ pub struct LocationRow {
     pub cloud: Option<CloudState>,
 }
 
+/// The Stash row that closes the Locations section: a drop target that
+/// sets items aside, and the way into the Stash listing.
+#[derive(Clone, Copy)]
+pub struct StashRow {
+    /// How many items are stashed.
+    pub count: usize,
+    /// The active tab shows the Stash listing.
+    pub is_active: bool,
+}
+
 #[derive(Clone)]
 pub struct LocationsSection {
     label: SharedString,
     rows: Vec<LocationRow>,
+    stash: Option<StashRow>,
     shell: WeakEntity<Shell>,
     ui_scale: f32,
     collapsed: bool,
@@ -68,11 +79,18 @@ impl LocationsSection {
         Self {
             label: label.into(),
             rows,
+            stash: None,
             shell,
             ui_scale,
             collapsed: false,
             section_collapsed,
         }
+    }
+
+    /// Close the section with the Stash row.
+    pub fn with_stash(mut self, stash: StashRow) -> Self {
+        self.stash = Some(stash);
+        self
     }
 }
 
@@ -154,6 +172,10 @@ impl SidebarItem for LocationsSection {
             .into_iter()
             .enumerate()
             .map(|(ix, row)| render_location_row(ix, row, shell.clone(), ui_scale, collapsed, cx))
+            .chain(
+                self.stash
+                    .map(|stash| render_stash_row(stash, shell.clone(), ui_scale, collapsed, cx)),
+            )
             .collect::<Vec<AnyElement>>();
 
         v_flex()
@@ -738,6 +760,119 @@ fn render_location_row(
                     menu.separator()
                         .menu(tr!("Empty Trash\u{2026}"), Box::new(EmptyTrash))
                 })
+        })
+        .into_any_element()
+}
+
+/// The Stash row. Reads the count it was built with and nothing else.
+fn render_stash_row(
+    row: StashRow,
+    shell: WeakEntity<Shell>,
+    icon_px: f32,
+    collapsed: bool,
+    cx: &App,
+) -> AnyElement {
+    let slot = crate::file_list::list_icon_slot(cx);
+    let theme = cx.theme();
+    let StashRow { count, is_active } = row;
+    let foreground = if is_active {
+        theme.sidebar_accent_foreground
+    } else {
+        theme.sidebar_foreground
+    };
+    // A Stash holding something shows it at a glance, icon rail included.
+    let icon_color = if count > 0 && !is_active {
+        theme.primary
+    } else {
+        foreground
+    };
+    let tooltip: SharedString = if count == 0 {
+        tr!("Stash: drop items here to set them aside for a later action")
+    } else {
+        trn!(
+            "Stash: {n} item set aside",
+            "Stash: {n} items set aside",
+            count
+        )
+    };
+    let shell_for_click = shell.clone();
+    let shell_for_drop = shell.clone();
+
+    let mut element = h_flex()
+        .id("stash-row")
+        .w_full()
+        .when(collapsed, |this| this.h_9())
+        .when(!collapsed, |this| this.h(crate::tree::sidebar_row_height()))
+        .when(collapsed, |this| this.justify_center())
+        .when(!collapsed, |this| this.px(crate::tree::sidebar_row_pad()).gap_2())
+        .items_center()
+        .flex_shrink_0()
+        .rounded(theme.radius)
+        .cursor_pointer()
+        .text_scale_sm()
+        .text_color(foreground)
+        .when(is_active, |this| this.bg(theme.sidebar_accent))
+        .child(
+            gpui::svg()
+                .path("icons/stash.svg")
+                .sidebar_icon(collapsed, icon_px, slot)
+                .text_color(icon_color)
+                .flex_shrink_0(),
+        )
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+        });
+    if !collapsed {
+        element = element
+            .child(div().flex_1().min_w_0().truncate().child(tr!("Stash")))
+            .when(count > 0, |this| {
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .px_1p5()
+                        .rounded_full()
+                        .bg(theme.primary.opacity(0.16))
+                        .text_scale_xs()
+                        .text_color(if is_active { foreground } else { theme.primary })
+                        .child(SharedString::from(ferail_core::counts::format_count(count as u64))),
+                )
+            });
+    }
+    let hover_bg = theme.sidebar_accent.opacity(0.5);
+    element
+        .hover(move |this| if is_active { this } else { this.bg(hover_bg) })
+        .on_click(move |_event, window, cx| {
+            let Some(shell) = shell_for_click.upgrade() else {
+                return;
+            };
+            shell.update(cx, |shell, cx| shell.open_stash(window, cx));
+        })
+        .files_drag_over(move |style, _payload, _window, cx| {
+            style
+                .border_1()
+                .border_color(cx.theme().accent)
+                .bg(cx.theme().accent.opacity(0.12))
+        })
+        .on_files_drop(move |paths: &gpui::ExternalPaths, window, cx| {
+            let Some(shell) = shell_for_drop.upgrade() else {
+                return;
+            };
+            let dropped = paths.paths().to_vec();
+            shell.update(cx, |shell, cx| shell.stash_add(dropped, window, cx));
+        })
+        .fitted_context_menu(move |menu, _window, _cx| {
+            use crate::shell::{EmptyStash, ShowStash};
+            use gpui_component::menu::PopupMenuItem;
+            menu.when(count > 0, |menu| {
+                menu.menu(tr!("Show Stash"), Box::new(ShowStash))
+                    .menu(tr!("Empty Stash"), Box::new(EmptyStash))
+                    .separator()
+            })
+            .item(
+                PopupMenuItem::new(tr!("What Is the Stash?")).on_click(|_event, window, cx| {
+                    crate::shell::open_stash_help_dialog(window, cx);
+                }),
+            )
         })
         .into_any_element()
 }

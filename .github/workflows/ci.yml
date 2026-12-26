@@ -151,3 +151,8 @@ jobs:
       # their own host.
       - name: clippy (also covers check)
         run: cargo clippy -p ferail-gpui --all-targets -- -D warnings
+
+      # The macOS bundle is built without the screenshot harness, so a symbol
+      # that only exists behind that feature must fail here, not in a release.
+      - name: check without default features
+        run: cargo check -p ferail-gpui --no-default-features

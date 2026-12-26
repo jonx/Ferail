@@ -249,7 +249,12 @@ impl Shell {
         let sequence = job.sequence();
         // Snapshot now: an asynchronous read must never paste into a later tab.
         let destination = self.active_tab().current_dir.clone();
-        let pending = match job.begin_read() {
+        // Paste saves an image when no file is on the clipboard; Move doesn't.
+        #[cfg(not(target_os = "aros"))]
+        let started = job.begin_read(forced.is_none());
+        #[cfg(target_os = "aros")]
+        let started = job.begin_read();
+        let pending = match started {
             Ok(pending) => pending,
             Err(error) => {
                 window.push_notice(file_op_error_notification(&tr!("Paste"), &error), cx);
@@ -258,13 +263,17 @@ impl Shell {
         };
         cx.spawn_in(window, async move |this, cx| {
             let result = pending.await;
+            #[cfg(target_os = "aros")]
+            let result = result.map(|(sources, operation)| {
+                (sources, operation, None::<(&'static str, Vec<u8>)>)
+            });
             let _ = this.update_in(cx, move |this, window, cx| {
                 if this.active_tab().current_dir != destination {
                     return;
                 }
                 let update_marker = crate::file_clipboard::accept_file_clipboard_result(sequence);
                 match result {
-                    Ok((sources, operation)) => {
+                    Ok((sources, operation, image)) => {
                         #[cfg(target_os = "macos")]
                         let operation = {
                             let cut = this.process.cut_marker.borrow();
@@ -290,12 +299,9 @@ impl Shell {
                             }
                         }
                         if sources.is_empty() {
-                            #[cfg(not(target_os = "aros"))]
-                            if forced.is_none() {
-                                if let Some(image) = clipboard_image(cx) {
-                                    this.paste_clipboard_image(image, window, cx);
-                                    return;
-                                }
+                            if let Some((extension, bytes)) = image {
+                                this.paste_clipboard_image(extension, bytes, window, cx);
+                                return;
                             }
                             window.push_notice(
                                 Notification::info(tr!("No files on the clipboard")),
@@ -438,7 +444,8 @@ impl Shell {
     /// apps put on the clipboard, are converted to PNG, losslessly.
     fn paste_clipboard_image(
         &mut self,
-        image: gpui::Image,
+        extension: &'static str,
+        bytes: Vec<u8>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -452,7 +459,7 @@ impl Shell {
         self.spawn_file_op(
             reload,
             move || {
-                let (bytes, ext) = clipboard_image_file(image)?;
+                let (bytes, ext) = clipboard_image_file(extension, bytes)?;
                 let stamp = ferail_fs_native::stat_info::format_editable_local_datetime(now);
                 let (date, time) = stamp.split_once(' ').unwrap_or((stamp.as_str(), ""));
                 // `:` is not a character Finder shows in a name.
@@ -2065,7 +2072,7 @@ impl Shell {
     pub(super) fn on_copy_context_path(
         &mut self,
         _: &CopyContextPath,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(path) = self.context_target.take() else {
@@ -2074,6 +2081,10 @@ impl Shell {
         cx.write_to_clipboard(ClipboardItem::new_string(
             ferail_fs_native::paths::display_path(&path),
         ));
+        window.push_notice(
+            crate::overlay::Notification::success(tr!("Path copied to clipboard")),
+            cx,
+        );
     }
 
     /// File-list "Open Terminal Here". Folder-only menu item; resolves
@@ -6452,39 +6463,22 @@ mod inline_name_tests {
     }
 }
 
-/// The first image on the clipboard, if any. A pasteboard read: action
-/// handlers only, never render.
-fn clipboard_image(cx: &App) -> Option<gpui::Image> {
-    cx.read_from_clipboard()?
-        .into_entries()
-        .find_map(|entry| match entry {
-            gpui::ClipboardEntry::Image(image) => Some(image),
-            _ => None,
-        })
-}
-
 /// The bytes and extension to write for a clipboard image. Formats people
-/// open everywhere are kept byte for byte; TIFF and BMP become PNG.
-fn clipboard_image_file(image: gpui::Image) -> Result<(Vec<u8>, &'static str), String> {
-    use gpui::ImageFormat as F;
-    let keep = |ext| Ok((image.bytes.clone(), ext));
-    match image.format {
-        F::Png => keep("png"),
-        F::Jpeg => keep("jpg"),
-        F::Gif => keep("gif"),
-        F::Webp => keep("webp"),
-        F::Svg => keep("svg"),
-        F::Ico => keep("ico"),
-        F::Tiff | F::Bmp | F::Pnm => {
-            let decoded = crate::video_poster::decode_stream(std::io::Cursor::new(&image.bytes))
-                .ok_or_else(|| "Unsupported or oversized image".to_owned())?;
-            let mut png = Vec::new();
-            decoded
-                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-                .map_err(|e| e.to_string())?;
-            Ok((png, "png"))
-        }
+/// open everywhere are kept byte for byte; TIFF, BMP and Netpbm become PNG.
+fn clipboard_image_file(
+    extension: &'static str,
+    bytes: Vec<u8>,
+) -> Result<(Vec<u8>, &'static str), String> {
+    if !matches!(extension, "tiff" | "bmp" | "pnm") {
+        return Ok((bytes, extension));
     }
+    let decoded = crate::video_poster::decode_stream(std::io::Cursor::new(&bytes))
+        .ok_or_else(|| "Unsupported or oversized image".to_owned())?;
+    let mut png = Vec::new();
+    decoded
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok((png, "png"))
 }
 
 /// Where an extraction puts each archive's members.

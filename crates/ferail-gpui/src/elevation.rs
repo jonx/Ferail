@@ -837,7 +837,7 @@ fn move_into_trash(src: &Path, trash_dir: &Path) -> std::io::Result<PathBuf> {
         dest = trash_dir.join(format!("{} {n}", name.to_string_lossy()));
         n += 1;
     }
-    std::fs::rename(src, &dest)?;
+    ferail_fs_native::rename::rename_no_replace(src, &dest)?;
     Ok(dest)
 }
 

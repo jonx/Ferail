@@ -179,6 +179,7 @@ fn rename_native(source: &Path, target: &Path) -> std::io::Result<()> {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "rename path contains NUL")
         })
     };
+    let (source_path, target_path) = (source, target);
     let source = encode(source)?;
     let target = encode(target)?;
     #[cfg(target_os = "macos")]
@@ -194,10 +195,64 @@ fn rename_native(source: &Path, target: &Path) -> std::io::Result<()> {
         )
     };
     if result == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
+        return Ok(());
     }
+    let error = std::io::Error::last_os_error();
+    let unsupported = match error.raw_os_error() {
+        Some(libc::ENOTSUP) => true,
+        #[cfg(target_os = "linux")]
+        Some(libc::EINVAL | libc::ENOSYS) => true,
+        _ => false,
+    };
+    if unsupported {
+        rename_reserving(source_path, target_path)
+    } else {
+        Err(error)
+    }
+}
+
+/// The same contract on a volume without an exclusive rename: exFAT, FAT
+/// and some network shares. The target name is taken with an exclusive
+/// create, so the rename that follows can only replace that placeholder. A
+/// directory needs none: a plain rename never replaces a file or a
+/// directory that holds anything.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn rename_reserving(source: &Path, target: &Path) -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+    let from = fs::symlink_metadata(source)?;
+    match fs::symlink_metadata(target) {
+        // A case-only rename finds the source itself under the new name.
+        Ok(to)
+            if (from.dev(), from.ino()) == (to.dev(), to.ino())
+                && source.parent() == target.parent()
+                && differs_only_by_case(source, target) =>
+        {
+            return fs::rename(source, target);
+        }
+        Ok(_) => return Err(std::io::ErrorKind::AlreadyExists.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    if from.is_dir() {
+        return fs::rename(source, target);
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    fs::rename(source, target).inspect_err(|_| {
+        // Only the empty placeholder may go.
+        if fs::symlink_metadata(target).is_ok_and(|m| m.is_file() && m.len() == 0) {
+            let _ = fs::remove_file(target);
+        }
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn differs_only_by_case(a: &Path, b: &Path) -> bool {
+    let fold = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    a.file_name() != b.file_name() && fold(a) == fold(b)
 }
 
 #[cfg(windows)]
@@ -273,6 +328,68 @@ mod tests {
                 .path(),
             upper
         );
+    }
+
+    /// What a volume without an exclusive rename goes through.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn reserving_rename_keeps_the_no_replace_contract() {
+        let fixture = Fixture::new();
+        reserving_contract(&fixture.0, rename_reserving);
+    }
+
+    /// Point `FERAIL_TEST_VOLUME` at a mounted exFAT or FAT volume.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    #[ignore = "needs a mounted exFAT or FAT volume"]
+    fn rename_on_a_volume_without_exclusive_rename() {
+        let volume = std::env::var_os("FERAIL_TEST_VOLUME").expect("FERAIL_TEST_VOLUME");
+        let root = Path::new(&volume).join("ferail-rename-contract");
+        fs::create_dir(&root).unwrap();
+        let fixture = Fixture(root);
+        reserving_contract(&fixture.0, rename_no_replace);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn reserving_contract(root: &Path, rename: fn(&Path, &Path) -> std::io::Result<()>) {
+        let (a, b) = (root.join("a.txt"), root.join("b.txt"));
+        fs::write(&a, b"first").unwrap();
+        rename(&a, &b).unwrap();
+        assert!(!a.exists());
+        assert_eq!(fs::read(&b).unwrap(), b"first");
+        fs::write(&a, b"second").unwrap();
+        assert_eq!(
+            rename(&a, &b).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&a).unwrap(), b"second");
+        assert_eq!(fs::read(&b).unwrap(), b"first");
+        // An empty file is taken too, and is not mistaken for a placeholder.
+        let empty = root.join("empty");
+        fs::write(&empty, b"").unwrap();
+        assert!(rename(&a, &empty).is_err());
+        assert!(a.exists() && empty.exists());
+        // A source that is gone leaves no placeholder behind.
+        assert!(rename(&root.join("gone"), &root.join("free")).is_err());
+        assert!(!root.join("free").exists());
+
+        let (d, e) = (root.join("dir"), root.join("other"));
+        fs::create_dir(&d).unwrap();
+        fs::write(d.join("in"), b"kept").unwrap();
+        rename(&d, &e).unwrap();
+        assert_eq!(fs::read(e.join("in")).unwrap(), b"kept");
+        fs::create_dir(&d).unwrap();
+        assert!(rename(&e, &d).is_err());
+        assert_eq!(fs::read(e.join("in")).unwrap(), b"kept");
+
+        rename(&b, &root.join("B.txt")).unwrap();
+        rename(&empty, &root.join("Empty")).unwrap();
+        let names: Vec<_> = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(names.iter().any(|n| n == "B.txt"));
+        assert!(!names.iter().any(|n| n == "b.txt"));
     }
 
     #[test]

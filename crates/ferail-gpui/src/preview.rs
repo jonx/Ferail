@@ -146,6 +146,7 @@ pub fn request(shell: &mut Shell, path: PathBuf, cx: &mut gpui::Context<Shell>) 
     // decides text-vs-binary, so the render shows inline text for
     // source files and the thumbnail for everything else.
     crate::text_preview::request(shell, path.clone(), cx);
+    crate::waveform::request(shell, path.clone(), cx);
     request_image(shell, path, cx);
 }
 

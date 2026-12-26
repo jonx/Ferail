@@ -136,6 +136,12 @@ impl Snapshot {
             return Err(changed(&self.path));
         }
         for (path, stamp) in entries.into_iter().rev() {
+            // Without native extended attributes, removing `x` makes macOS
+            // remove `._x` with it.
+            #[cfg(target_os = "macos")]
+            if is_gone(&path)? {
+                continue;
+            }
             if stamp.kind.is_dir() {
                 // Removing our own children changes directory timestamps.
                 let current = Stamp::read(&path)?;
@@ -149,6 +155,15 @@ impl Snapshot {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn is_gone(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
     }
 }
 

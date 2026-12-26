@@ -1188,6 +1188,8 @@ fn copy_item(
                 stack.push((sp, dp));
             } else {
                 prog.note_current(&sp);
+                #[cfg(target_os = "macos")]
+                clear_sidecar(&sp, &dp).map_err(|e| FileOpError::from_io(&e, &dp))?;
                 if !copy_leaf(&sp, &dp, prog, cancel, ctx)? {
                     return Ok(false);
                 }
@@ -1196,6 +1198,28 @@ fn copy_item(
         }
     }
     Ok(true)
+}
+
+/// On exFAT, FAT and some network shares macOS keeps the extended attributes
+/// of `x` in a file named `._x`, and creates it as soon as `x` is copied.
+/// Take that one away before the source's own `._x` is copied, which would
+/// otherwise find its name in use. Only called inside a destination folder
+/// this copy created.
+#[cfg(target_os = "macos")]
+fn clear_sidecar(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let Some(owner) = src
+        .file_name()
+        .and_then(|name| name.as_encoded_bytes().strip_prefix(b"._"))
+        .filter(|owner| !owner.is_empty())
+    else {
+        return Ok(());
+    };
+    use std::os::unix::ffi::OsStrExt;
+    let owner = OsStr::from_bytes(owner);
+    if !dst.is_file() || src.with_file_name(owner).symlink_metadata().is_err() {
+        return Ok(());
+    }
+    fs::remove_file(dst)
 }
 
 /// Recreate a symlink at `dst` pointing wherever `src` points.
@@ -2431,6 +2455,72 @@ mod verify_tests {
             .has_failures());
         assert_eq!(fs::read(&target).unwrap(), b"old");
         assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Point `FERAIL_TEST_VOLUME` at a mounted exFAT or FAT volume, where
+    /// macOS keeps extended attributes in `._` files.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs a mounted exFAT or FAT volume"]
+    fn trees_with_sidecars_copy_move_and_undo() {
+        let volume = std::env::var_os("FERAIL_TEST_VOLUME").expect("FERAIL_TEST_VOLUME");
+        let root = Path::new(&volume).join("ferail-sidecar-test");
+        let _ = fs::remove_dir_all(&root);
+        let src = root.join("src/proj");
+        write(&src.join("sub/a.txt"), b"alpha");
+        write(&src.join("z.txt"), b"zed");
+        let tag = |p: &Path| {
+            let status = std::process::Command::new("/usr/bin/xattr")
+                .args(["-w", "com.ferail.test", "kept"])
+                .arg(p)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        let tagged = |p: &Path| {
+            let out = std::process::Command::new("/usr/bin/xattr")
+                .args(["-p", "com.ferail.test"])
+                .arg(p)
+                .output()
+                .unwrap();
+            assert_eq!(out.stdout, b"kept\n", "{}", p.display());
+        };
+        tag(&src.join("sub/a.txt"));
+        tag(&src.join("z.txt"));
+        assert!(src.join("._z.txt").exists());
+        let landed = |dir: &Path| {
+            assert_eq!(fs::read(dir.join("sub/a.txt")).unwrap(), b"alpha");
+            tagged(&dir.join("sub/a.txt"));
+            tagged(&dir.join("z.txt"));
+        };
+        let cancel = AtomicBool::new(false);
+        for verify in [false, true] {
+            let dest = root.join(format!("copy-{verify}"));
+            fs::create_dir(&dest).unwrap();
+            let opts = TransferOpts {
+                verify,
+                ..Default::default()
+            };
+            let prog = TransferProgress::new();
+            let plan = plan(std::slice::from_ref(&src), &dest, &prog);
+            let policy = |_: &Path| CollisionPolicy::KeepBoth;
+            let out = run_copy_with(&plan, &policy, &opts, &prog, &cancel).unwrap();
+            assert!(out.failed.is_empty(), "{:?}", out.failed);
+            landed(&dest.join("proj"));
+            // Undo of the copy.
+            out.snapshots[0].remove_unchanged().unwrap();
+            assert!(!dest.join("proj").exists());
+        }
+        let _cross = CrossVolume::on();
+        let dest = root.join("moved");
+        fs::create_dir(&dest).unwrap();
+        let prog = TransferProgress::new();
+        let plan = plan(std::slice::from_ref(&src), &dest, &prog);
+        let out = run_move(&plan, &|_| CollisionPolicy::KeepBoth, &prog, &cancel).unwrap();
+        assert!(out.failed.is_empty(), "{:?}", out.failed);
+        landed(&dest.join("proj"));
+        assert!(!src.exists());
         fs::remove_dir_all(root).unwrap();
     }
 

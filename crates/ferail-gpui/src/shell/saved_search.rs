@@ -195,7 +195,9 @@ impl Shell {
             .tool_result
             .as_ref()
             .and_then(|surface| surface.search_mode())
-            .is_some_and(|mode| mode.tag.is_none() && self.live_saved_link(mode, cx).is_none())
+            .is_some_and(|mode| {
+                mode.tag.is_none() && !mode.stash && self.live_saved_link(mode, cx).is_none()
+            })
     }
 
     /// The saved search a surface shows, with its name as it is now. A
@@ -389,6 +391,7 @@ impl Shell {
             input.update(cx, |state, cx| state.set_value(query, window, cx));
         }
         let launch = SearchLaunch {
+            stash: false,
             root,
             needle: search.query.clone(),
             tag: None,

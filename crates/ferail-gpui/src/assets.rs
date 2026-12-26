@@ -162,6 +162,8 @@ mod tests {
             "icons/view-list.svg",
             "icons/view-grid.svg",
             "icons/folder-tree.svg",
+            "icons/calendar-days.svg",
+            "icons/stash.svg",
             "icons/undo-2.svg",
             "icons/ellipsis.svg",
             "icons/dock.svg",

@@ -177,6 +177,14 @@ impl Shell {
         match &surface.mode {
             // Text only: the 🔍/⧉ pictographs here rendered as tofu boxes
             // on fonts without them (AROS bundled font).
+            super::tab::ToolResultMode::Search(search) if search.stash => Some(
+                trn!(
+                    "Stash · {n} item",
+                    "Stash · {n} items",
+                    self.process.stash.borrow().len()
+                )
+                .to_string(),
+            ),
             super::tab::ToolResultMode::Search(search) => Some(format!(
                 "{}  \u{00B7}  {}",
                 crate::private_mode::present_label(&search.needle),
@@ -3622,6 +3630,24 @@ impl Shell {
                             this.on_toggle_flat_view(&ToggleFlatView, window, cx);
                         })),
                 )
+                .child(
+                    Button::new("toolbar-activity-calendar")
+                        .small()
+                        .ghost()
+                        .selected(crate::feature_settings::activity_calendar())
+                        .icon(gpui_component::Icon::empty().path("icons/calendar-days.svg"))
+                        .tooltip(tr!("Activity Calendar"))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.on_toggle_activity_calendar(
+                                &super::ToggleActivityCalendar,
+                                window,
+                                cx,
+                            );
+                        })),
+                )
                 // Icon size stepper, only in grid mode.
                 .children(show_size_steps.then(|| {
                     Button::new("toolbar-icon-smaller")
@@ -4208,7 +4234,14 @@ impl Shell {
                 )))
                 .when_some(completion_menu, |this, menu| this.child(menu));
         }
-        let segments = path_segments(&self.active_tab().current_dir);
+        // The Stash listing has no folder of its own: its header is the
+        // pill alone, not "in" a path the rows do not come from.
+        let showing_stash = self.showing_stash();
+        let segments = if showing_stash {
+            Vec::new()
+        } else {
+            path_segments(&self.active_tab().current_dir)
+        };
         // Warm each segment's child-folder list off-thread so the "Go to
         // Subfolder" submenu is populated by the time the user
         // right-clicks (Prime Directive: the enumeration runs on a
@@ -4274,6 +4307,15 @@ impl Shell {
                         .border_color(cx.theme().border)
                         .text_scale_xs()
                         .text_color(cx.theme().foreground)
+                        .when(showing_stash, |pill| {
+                            pill.child(
+                                svg()
+                                    .path("icons/stash.svg")
+                                    .icon_px(11.0)
+                                    .flex_shrink_0()
+                                    .text_color(cx.theme().foreground),
+                            )
+                        })
                         .when(saved.is_some(), |pill| {
                             pill.child(
                                 svg()
@@ -4285,13 +4327,15 @@ impl Shell {
                         })
                         .child(summary),
                 )
-                .child(
-                    div()
-                        .px_1()
-                        .text_scale_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(tr!("in")),
-                );
+                .when(!showing_stash, |row| {
+                    row.child(
+                        div()
+                            .px_1()
+                            .text_scale_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(tr!("in")),
+                    )
+                });
         }
 
         for (i, (label, path)) in segments.iter().enumerate() {
@@ -4811,6 +4855,7 @@ impl Shell {
             .overflow_hidden()
             .child(breadcrumb)
             .children(self.trash_bar(cx))
+            .children(self.activity_calendar_band(cx))
             .child(file_body_wrapped)
             .into_any_element()
     }
@@ -4931,6 +4976,7 @@ impl Render for Shell {
             });
         }
         self.sync_split();
+        self.sync_stash_listings(window, cx);
         let weak = cx.weak_entity();
         let locations_rows = self.build_locations_rows(cx);
         let platform_location_rows = self.build_platform_location_rows();
@@ -5007,7 +5053,11 @@ impl Render for Shell {
                 weak.clone(),
                 crate::tree::SIDEBAR_ICON_PX,
                 collapsed(SidebarSection::Locations),
-            )),
+            )
+            .with_stash(crate::locations_section::StashRow {
+                count: self.process.stash.borrow().len(),
+                is_active: self.showing_stash(),
+            })),
         )];
         if let Some(favorites_section) = favorites_section {
             sections.push((SidebarSection::Favorites, favorites_section));
@@ -5436,6 +5486,11 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_toggle_hidden))
             .on_action(cx.listener(Self::on_toggle_flat_view))
             .on_action(cx.listener(Self::on_toggle_search_as_you_type))
+            .on_action(cx.listener(Self::on_toggle_activity_calendar))
+            .on_action(cx.listener(Self::on_add_to_stash))
+            .on_action(cx.listener(Self::on_remove_from_stash))
+            .on_action(cx.listener(Self::on_empty_stash))
+            .on_action(cx.listener(Self::on_show_stash))
             .on_action(cx.listener(Self::on_toggle_performance_hud))
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_copy_path))

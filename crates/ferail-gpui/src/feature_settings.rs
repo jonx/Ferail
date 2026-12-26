@@ -77,6 +77,18 @@ pub fn search_as_you_type() -> bool {
     app_state::load().search_as_you_type.unwrap_or(false)
 }
 
+/// Whether the activity calendar is shown above folder listings (View >
+/// Activity Calendar). Reads the memoized AppState, like the switch above.
+pub fn activity_calendar() -> bool {
+    FORCE_ACTIVITY_CALENDAR.load(std::sync::atomic::Ordering::Relaxed)
+        || app_state::load().activity_calendar.unwrap_or(false)
+}
+
+/// Set by the screenshot harness (`--activity-calendar`), which must show
+/// the band without reading or writing the user's own setting.
+pub static FORCE_ACTIVITY_CALENDAR: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 impl SearchConfig {
     pub fn from_state(s: &AppState) -> Self {
         Self {

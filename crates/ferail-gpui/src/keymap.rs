@@ -31,6 +31,7 @@ use crate::shell::{
     OpenViewer, PageDown, PageDownExtend, PageUp, PageUpExtend, PasteFiles, PopOutDiskUsage,
     PrevTab, QuickLook, Refresh, RenameSelected, ReopenClosedTab, RevealInFinder, SelectAll,
     ShortcutsHelp, ToggleFlatView, ToggleHidden, TogglePreview, ToggleSearchAsYouType, ZoomIn,
+    AddToStash, EmptyStash, RemoveFromStash, ShowStash, ToggleActivityCalendar,
     ZoomOut, ZoomReset,
 };
 use crate::viewer::window::{
@@ -242,6 +243,11 @@ fn install_binding(cx: &mut App, id: CommandId, kb_str: &str) -> bool {
         "view.cycle_sidebar_size" => bind!(CycleSidebarSize, ctx),
         "view.toggle_flat" => bind!(ToggleFlatView, ctx),
         "view.search_as_you_type" => bind!(ToggleSearchAsYouType, ctx),
+        "view.activity_calendar" => bind!(ToggleActivityCalendar, ctx),
+        "view.stash" => bind!(ShowStash, ctx),
+        "file.add_to_stash" => bind!(AddToStash, ctx),
+        "file.remove_from_stash" => bind!(RemoveFromStash, ctx),
+        "file.empty_stash" => bind!(EmptyStash, ctx),
         "view.open_viewer" => bind!(OpenViewer, ctx),
         // Sort commands have no shortcut today; the arms exist so the
         // catalogue→palette path (and any future binding) recognizes

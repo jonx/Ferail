@@ -140,7 +140,7 @@ impl SearchSink {
 
     /// Deliver one batch. Sets `cancel` when nobody can take it any more:
     /// the tab moved on, or a staged pass passed its row limit.
-    fn batch(
+    pub(super) fn batch(
         &self,
         entries: Vec<FileEntry>,
         paths: HashMap<NodeId, PathBuf>,
@@ -710,6 +710,9 @@ pub(super) struct SearchLaunch {
     pub tag: Option<String>,
     pub config: SearchConfig,
     pub saved: Option<SavedSearchLink>,
+    /// List the Stash instead of searching: `needle` is then the
+    /// listing's name and `root` is unused.
+    pub stash: bool,
 }
 
 impl Shell {
@@ -1008,6 +1011,7 @@ impl Shell {
             tag: None,
             config: SearchConfig::load(),
             saved: None,
+            stash: false,
         };
         self.start_search_inner(tab_id, launch, notify_window, cx);
     }
@@ -1033,6 +1037,7 @@ impl Shell {
                 tag: mode.tag.clone(),
                 config: mode.config.clone(),
                 saved: mode.saved.clone(),
+                stash: mode.stash,
             })
         else {
             return false;
@@ -1061,6 +1066,7 @@ impl Shell {
             tag: Some(tag),
             config: SearchConfig::load(),
             saved: None,
+            stash: false,
         };
         self.start_search_inner(tab_id, launch, notify_window, cx);
     }
@@ -1084,11 +1090,21 @@ impl Shell {
             tag,
             config,
             saved,
+            stash,
         } = launch;
+        // A Stash listing takes the paths as they are at launch.
+        let stash_run = stash.then(|| {
+            (
+                self.process.stash.borrow().paths().to_vec(),
+                Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new())),
+            )
+        });
         // The engine itself resolves on the worker (probing for `mdfind`
         // spawns a process); this label is the optimistic guess shown
         // until the worker's `SearchMsg::Engine` confirms/corrects it.
-        let engine_label = if tag.is_some() {
+        let engine_label = if stash {
+            ferail_core::msgid!("Stash")
+        } else if tag.is_some() {
             ferail_core::msgid!("Tag")
         } else if matches!(config.engine, SearchEnginePref::Walker) || !cfg!(target_os = "macos") {
             // Off macOS the walker is the default; an index engine that
@@ -1127,15 +1143,29 @@ impl Shell {
             tag.clone(),
             saved,
         ));
+        if let Some(mode) = self.tabs[idx]
+            .tool_result
+            .as_mut()
+            .and_then(|surface| surface.search_mode_mut())
+        {
+            mode.stash = stash;
+        }
         let table = self.tabs[idx].table.clone();
         table.update(cx, |state, cx| {
             state.delegate_mut().clear();
+            if stash {
+                state.delegate_mut().begin_stash_listing();
+            }
             state.refresh(cx);
         });
 
         let cancel = Arc::new(AtomicBool::new(false));
         self.tabs[idx].load_cancel = Some(cancel.clone());
-        let label = tr!("Searching \u{201c}{needle}\u{201d}", needle = needle).to_string();
+        let label = if stash {
+            super::stash::listing_label()
+        } else {
+            tr!("Searching \u{201c}{needle}\u{201d}", needle = needle).to_string()
+        };
         let task = self.process.tasks.borrow_mut().begin_with_cancel(
             TaskKind::Search,
             label,
@@ -1147,9 +1177,17 @@ impl Shell {
 
         let fs = self.process.fs.clone();
         let (tx, rx) = async_channel::bounded(SEARCH_CHANNEL_BATCHES);
+        let worker_stash = stash_run.clone();
+        let stash_gone = stash_run.map(|(_, gone)| gone);
         cx.background_executor()
             .spawn(async move {
                 let sink = SearchSink::stream(tx);
+                if let Some((paths, gone)) = worker_stash {
+                    let missing = super::stash::run_stash_listing(&fs, &paths, &cancel, &sink);
+                    *gone.lock().unwrap_or_else(|e| e.into_inner()) = missing;
+                    sink.finish_stream(None);
+                    return;
+                }
                 let error = run_search_load(
                     &fs,
                     &config,
@@ -1221,6 +1259,11 @@ impl Shell {
                                 cx,
                             );
                             this.start_saved_search_refresh(tab_id, generation, cx);
+                            if let Some(gone) = &stash_gone {
+                                let gone =
+                                    std::mem::take(&mut *gone.lock().unwrap_or_else(|e| e.into_inner()));
+                                this.stash_forget_missing(gone, notify_window, cx);
+                            }
                         }
                         false
                     })
@@ -1285,7 +1328,7 @@ impl Shell {
                             use crate::overlay::Notification;
                             window.push_notice(Notification::error(message), cx);
                         });
-                    } else if surfaced {
+                    } else if surfaced && !self.tabs[idx].table.read(cx).delegate().stash_listing {
                         let message = trn!(
                             "Search finished: {n} result for \u{201c}{needle}\u{201d}",
                             "Search finished: {n} results for \u{201c}{needle}\u{201d}",

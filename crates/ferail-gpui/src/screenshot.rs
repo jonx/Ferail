@@ -177,6 +177,11 @@ pub struct Args {
     /// Force the sidebar into its icon-only presentation. This is a
     /// screenshot-only override and does not persist the choice.
     pub sidebar_collapsed: Option<bool>,
+    /// `--stash PATH` (repeatable): items to put in the Stash for this
+    /// run. In memory only: the saved Stash is not touched.
+    pub stash: Vec<PathBuf>,
+    /// `--show-stash`: open the Stash as a click on its row does.
+    pub show_stash: bool,
     /// Open the Disk Usage window at this path and render its
     /// treemap headless. Lands in Stage 7.
     pub disk_usage: Option<PathBuf>,
@@ -278,6 +283,9 @@ pub struct Args {
     /// (or one whose rows stop above the midpoint), or the click lands on
     /// a row and captures the row menu instead.
     pub context_menu_background: bool,
+    /// `--context-menu-at x,y`: right-click that window point, for a menu on
+    /// a surface with no flag of its own, such as a breadcrumb segment.
+    pub context_menu_at: Option<(f32, f32)>,
     /// Render the favorite icon-picker window
     /// ([`crate::favorite_icon_picker`]) instead of the shell, so the
     /// Lucide glyph grid can be captured headlessly.
@@ -391,6 +399,9 @@ pub fn parse_args() -> Args {
                 args.context_menu_row = iter.next().and_then(|s| s.parse().ok())
             }
             "--context-menu-background" => args.context_menu_background = true,
+            "--context-menu-at" => {
+                args.context_menu_at = iter.next().and_then(|v| parse_point(&v))
+            }
             "--menu-keys" => args.menu_keys = iter.next(),
             "--paste-history" => args.paste_history = true,
             "--menu-hidden" => args.menu_hidden = iter.next(),
@@ -422,6 +433,8 @@ pub fn parse_args() -> Args {
             "--scroll" => args.scroll = iter.next().and_then(|s| s.parse().ok()),
             "--edit-mode" => args.edit_mode = true,
             "--show-hidden" => args.show_hidden = true,
+            "--activity-calendar" => crate::feature_settings::FORCE_ACTIVITY_CALENDAR
+                .store(true, std::sync::atomic::Ordering::Relaxed),
             "--filter" => args.filter = iter.next(),
             "--search" => args.search = true,
             "--search-subtree" => args.search_subtree = iter.next(),
@@ -471,6 +484,8 @@ pub fn parse_args() -> Args {
             "--ui-scale" => args.ui_scale = iter.next().and_then(|s| s.parse().ok()),
             "--sidebar-collapsed" => args.sidebar_collapsed = Some(true),
             "--sidebar-expanded" => args.sidebar_collapsed = Some(false),
+            "--stash" => args.stash.extend(iter.next().map(PathBuf::from)),
+            "--show-stash" => args.show_stash = true,
             "--disk-usage" => args.disk_usage = iter.next().map(PathBuf::from),
             "--du-results-only" => args.du_results_only = true,
             "--du-dupes" => args.du_dupes = true,
@@ -1369,6 +1384,7 @@ struct ShellArgs {
     paste_history: bool,
     click_rows: Vec<ClickGesture>,
     context_menu_background: bool,
+    context_menu_at: Option<(f32, f32)>,
     view: Option<crate::grid::ViewMode>,
     breadcrumb: Option<String>,
     keys: Option<String>,
@@ -1392,6 +1408,8 @@ struct ShellArgs {
     edit_mode: bool,
     ui_scale: Option<f32>,
     sidebar_collapsed: Option<bool>,
+    stash: Option<Vec<PathBuf>>,
+    show_stash: bool,
     simulate_toast: Option<String>,
     simulate_progress: Option<f32>,
     simulate_task_panel: bool,
@@ -1400,6 +1418,51 @@ struct ShellArgs {
     shortcuts_help: Option<String>,
     splitter: Option<f32>,
     scroll: Option<f32>,
+}
+
+/// `x,y` in window pixels.
+/// The mouse events of a click (`x,y`) or of a press dragged to a second
+/// point and released there (`x,y~x,y`), for the `@` token of `--keys`.
+fn pointer_events(raw: &str) -> Option<Vec<gpui::PlatformInput>> {
+    let (from, to) = match raw.split_once('~') {
+        Some((from, to)) => (parse_point(from)?, Some(parse_point(to)?)),
+        None => (parse_point(raw)?, None),
+    };
+    let at = |(x, y): (f32, f32)| gpui::point(px(x), px(y));
+    let modifiers = gpui::Modifiers::default();
+    let button = gpui::MouseButton::Left;
+    let moved = |position, pressed_button| {
+        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            modifiers,
+            pressed_button,
+        })
+    };
+    let mut events = vec![
+        moved(at(from), None),
+        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button,
+            position: at(from),
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }),
+    ];
+    if let Some(to) = to {
+        events.push(moved(at(to), Some(button)));
+    }
+    events.push(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+        button,
+        position: at(to.unwrap_or(from)),
+        modifiers,
+        click_count: 1,
+    }));
+    Some(events)
+}
+
+fn parse_point(raw: &str) -> Option<(f32, f32)> {
+    let (x, y) = raw.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
 impl From<&Args> for ShellArgs {
@@ -1429,6 +1492,7 @@ impl From<&Args> for ShellArgs {
             paste_history: a.paste_history,
             click_rows: a.click_rows.clone(),
             context_menu_background: a.context_menu_background,
+            context_menu_at: a.context_menu_at,
             view: a.view,
             breadcrumb: a.breadcrumb.clone(),
             keys: a.keys.clone(),
@@ -1449,6 +1513,10 @@ impl From<&Args> for ShellArgs {
             edit_mode: a.edit_mode,
             ui_scale: a.ui_scale,
             sidebar_collapsed: a.sidebar_collapsed,
+            // Always replace the saved Stash, so a capture never shows
+            // (or depends on) what the user has set aside.
+            stash: Some(a.stash.clone()),
+            show_stash: a.show_stash,
             simulate_toast: a.simulate_toast.clone(),
             simulate_progress: a.simulate_progress,
             simulate_task_panel: a.simulate_task_panel,
@@ -1878,6 +1946,20 @@ impl ShellArgs {
                 }
             }
         }
+        // Before `--keys` and the context-menu stages, so both can act on
+        // the Stash and its listing.
+        if let Some(paths) = self.stash.clone() {
+            shell.update(cx, |s, cx| {
+                s.process.stash_ephemeral.set(true);
+                *s.process.stash.borrow_mut() = crate::stash::Stash::new(paths);
+                cx.notify();
+            });
+        }
+        if self.show_stash {
+            let _ = cx.update_window((*handle).into(), |_, window, cx| {
+                shell.update(cx, |s, cx| s.open_stash(window, cx));
+            });
+        }
         if let Some(keys) = self.keys.clone() {
             // Let async UI (for example a completion worker) land before
             // dispatching through the real focus/keymap path.
@@ -1894,6 +1976,20 @@ impl ShellArgs {
                     let _ = cx.update_window((*handle).into(), |_, window, cx| {
                         window.draw(cx).clear(cx);
                     });
+                    continue;
+                }
+                // `@x,y` clicks a window point; `@x,y~x,y` presses on the
+                // first and releases on the second.
+                if let Some(events) = k.strip_prefix('@').and_then(pointer_events) {
+                    for event in events {
+                        let _ = cx.update_window((*handle).into(), |_, window, cx| {
+                            let _ = window.dispatch_event(event, cx);
+                            window.draw(cx).clear(cx);
+                        });
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(40))
+                            .await;
+                    }
                     continue;
                 }
                 // `focus-shell` moves focus back to the Shell, as closing the
@@ -2050,7 +2146,7 @@ impl ShellArgs {
                 ),
             }
         }
-        if self.context_menu_background {
+        if self.context_menu_background || self.context_menu_at.is_some() {
             // Same dance as `--context-menu-row`, aimed at the body's
             // midpoint instead of a row: move (so the menu's hitbox reads
             // as hovered), let a frame paint, then a real right-click.
@@ -2060,7 +2156,12 @@ impl ShellArgs {
             let _ = cx.update_window((*handle).into(), |_, window, cx| {
                 window.draw(cx).clear(cx);
             });
-            let point = shell.read_with(cx, |s, cx| s.active_tab().table.read(cx).body_center());
+            let point = match self.context_menu_at {
+                Some((x, y)) => Some(gpui::point(px(x), px(y))),
+                None => {
+                    shell.read_with(cx, |s, cx| s.active_tab().table.read(cx).body_center())
+                }
+            };
             match point {
                 Some(position) => {
                     let _ = cx.update_window((*handle).into(), |_, window, cx| {
@@ -2132,6 +2233,41 @@ impl ShellArgs {
                     let _ = cx.update_window((*handle).into(), |_, window, cx| {
                         window.draw(cx).clear(cx);
                     });
+                    continue;
+                }
+                // `@x,y` clicks that window point, as a mouse user would.
+                if let Some((x, y)) = k.strip_prefix('@').and_then(parse_point) {
+                    let position = gpui::point(px(x), px(y));
+                    let modifiers = gpui::Modifiers::default();
+                    let button = gpui::MouseButton::Left;
+                    for event in [
+                        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                            position,
+                            modifiers,
+                            pressed_button: None,
+                        }),
+                        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                            button,
+                            position,
+                            modifiers,
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                            button,
+                            position,
+                            modifiers,
+                            click_count: 1,
+                        }),
+                    ] {
+                        let _ = cx.update_window((*handle).into(), |_, window, cx| {
+                            let _ = window.dispatch_event(event, cx);
+                            window.draw(cx).clear(cx);
+                        });
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(80))
+                            .await;
+                    }
                     continue;
                 }
                 let _ = cx.update_window((*handle).into(), |_, window, cx| {

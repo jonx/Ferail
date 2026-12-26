@@ -138,6 +138,19 @@ impl FilterExpr {
         })
     }
 
+    /// This expression in two parts: everything but the modification-date
+    /// terms, and those terms alone. An entry matches the whole exactly
+    /// when it matches both. The activity calendar counts what the first
+    /// part accepts, so choosing a day does not empty every other day.
+    pub fn split_modified(&self) -> (FilterExpr, FilterExpr) {
+        let (dates, rest) = self
+            .terms
+            .iter()
+            .cloned()
+            .partition(|t| matches!(t, Term::Modified { .. }));
+        (FilterExpr { terms: rest }, FilterExpr { terms: dates })
+    }
+
     /// Do all metadata (non-text) terms accept this entry?
     pub fn metadata_matches(&self, entry: &FileEntry) -> bool {
         self.terms.iter().all(|t| match t {

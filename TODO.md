@@ -73,11 +73,6 @@ here and let [CHANGELOG.md](CHANGELOG.md) and git history carry the record.
     stream.
   - Until then the refusal states stay, and they must keep naming the reason
     and offering the system editor.
-- **A `--no-default-features` CI leg.** `bundle-mac.sh` builds without the
-  `screenshot-harness` feature and no CI job builds that configuration, so a
-  release build broke on a feature-gated symbol that every green check had
-  compiled. One cheap `cargo check -p ferail-gpui --no-default-features`
-  closes it.
 
 ## High-value features
 
@@ -225,16 +220,14 @@ Net-new, but each sits on plumbing that already exists.
   handler's `IPropertyStore` is writable. Do not add arbitrary GPS, camera,
   lens, exposure, orientation or video-metadata editing until lossless
   round-trip behaviour is proven.
-- Preview-pane providers: audio **waveform** and a **video thumbnail strip**
+- Preview-pane providers: a **video thumbnail strip**
   beyond the Quick Look poster, **archive and package summaries**, and
   per-provider cancellation tokens (stale results are dropped at apply today,
   not cancelled mid-read). Add an explicit cloud-placeholder state before reads
   that may fault remote content in.
-  - **Audio waveform**: a peak view styled to the app's look (theme tokens,
-    house stroke) in the preview stage. lofty reads tags but not samples, so
-    decode peak buckets off-thread with `symphonia`, cache them like previews,
-    and paint bars through the existing preview-cache and staleness machinery.
-    Design: [MEDIA-TAGS.md](docs/features/MEDIA-TAGS.md#deferred-waveform-preview).
+  - **Audio waveform follow-ups**
+    ([MEDIA-TAGS.md](docs/features/MEDIA-TAGS.md#preview-pane---waveform)): Opus, which `symphonia` does not
+    decode, and seeking by clicking the bars once the pane can play.
 - **Windows preview pane: host `IPreviewHandler` live, not as a capture.** The
   pane's last resort for Office, RTF and text files is a `PrintWindow`
   screenshot taken in the broker (`preview_handler.rs`): chrome included, with
@@ -309,18 +302,19 @@ Net-new, but each sits on plumbing that already exists.
   changes, Ant Trail, selection, watcher events and metadata cache keys.
 - **NodeId intern-map lifecycle.** `NativeFs`'s identity maps are add-only for
   the life of the process, so every path the app resolves stays pinned: a
-  browsing session grows them one entry per file *seen*, and one recursive tool
-  run over a large tree pins the whole tree. Observed on a released 0.7.6 after
-  nine hours of normal use: 1,38 GB RSS, with a sample showing
-  `getattrlistbulk` and `open` still walking at idle. Both directions now share
+  browsing session grows them one entry per file *seen*. Observed on a
+  released 0.7.6 after nine hours of normal use: 1,38 GB RSS, with a sample
+  showing `getattrlistbulk` and `open` still walking at idle. Both directions now share
   one `Arc<Path>` instead of a `PathBuf` each (241 → 144 bytes per path), which
   halves the slope without stopping the growth, and `NativeFs::intern_stats`
   plus the stats sampler put the footprint in an issue report. The remaining
   work is the lifecycle. Disk Usage and Flat View already use
   drop-with-surface scan-local arenas (`file_list.rs`'s flat path arena is the
-  template); duplicate finding, recursive search and *ordinary listings* still
-  mint global ids. Careful: scan-minted ids interleave with ids that live tabs,
-  selections and history hold, because the path-keyed map returns the same id
+  template), and so does recursive search. What still mints global ids is one
+  entry per file in a folder that was opened, plus indexed search hits and
+  confirmed exact duplicates: about 14 MB per 100.000 files seen.
+  Careful: scan-minted ids interleave with ids that live tabs, selections
+  and history hold, because the path-keyed map returns the same id
   to both, so range- or ownership-based forgetting can misdirect a later trash
   or rename through a stale `path_for`. Either refcount ids per holding
   surface, or give each surface an arena namespace that drops with it and keep
@@ -344,9 +338,6 @@ Net-new, but each sits on plumbing that already exists.
 - Move remaining expensive metadata reads off synchronous UI paths (preview
   generation, large-folder bookkeeping), and audit render paths for accidental
   `PathBuf` resolution or filesystem calls.
-- **Clipboard follow-up.** A paste with no file URLs still asks GPUI for
-  image data on the foreground thread. Move image retrieval to the clipboard
-  worker as well, preserving platform-specific image formats.
 - **Prime Directive checks.** Extend Clippy's process checks to
   `Command::spawn` and `Child::wait` and document worker-only exceptions.
 - **Integrity follow-ups** ([INTEGRITY.md](docs/features/INTEGRITY.md)): run a

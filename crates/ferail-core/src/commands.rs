@@ -630,6 +630,36 @@ const CATALOGUE: &[CommandSpec] = &[
         shortcuts: &[],
     },
     CommandSpec {
+        id: CommandId("view.activity_calendar"),
+        title: msgid!("Activity Calendar"),
+        category: Category::View,
+        shortcuts: &[],
+    },
+    CommandSpec {
+        id: CommandId("view.stash"),
+        title: msgid!("Show Stash"),
+        category: Category::View,
+        shortcuts: &[],
+    },
+    CommandSpec {
+        id: CommandId("file.add_to_stash"),
+        title: msgid!("Add to Stash"),
+        category: Category::File,
+        shortcuts: &[],
+    },
+    CommandSpec {
+        id: CommandId("file.remove_from_stash"),
+        title: msgid!("Remove from Stash"),
+        category: Category::File,
+        shortcuts: &[],
+    },
+    CommandSpec {
+        id: CommandId("file.empty_stash"),
+        title: msgid!("Empty Stash"),
+        category: Category::File,
+        shortcuts: &[],
+    },
+    CommandSpec {
         id: CommandId("disk_usage.refresh"),
         title: msgid!("Refresh Disk Usage"),
         category: Category::View,

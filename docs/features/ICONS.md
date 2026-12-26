@@ -254,6 +254,9 @@ marks paths that resolve from `gpui-component-assets`; everything else is local.
 | List view | `icons/view-list.svg` | Lucide `list` | render.rs:1604 |
 | Icon view | `icons/view-grid.svg` | Lucide `layout-grid` | render.rs:1618 |
 | Flat view / include subfolders | `icons/folder-tree.svg` | In-house (folder feeding a two-branch tree, stroke 1.75) | render.rs `title_bar` |
+| Activity Calendar (toolbar toggle) | `icons/calendar-days.svg` | **In-house** Lucide `calendar-days` (house style, stroke 1.75): a calendar with day dots, a grid of days. Distinct from the spare `calendar`, which Disk Usage uses for its changes toggle. | render.rs `title_bar` |
+| Stash (sidebar row, listing header pill) | `icons/stash.svg` | **In-house**, from Lucide `inbox` and `arrow-down` (house style, stroke 1.75): an open tray with an arrow going in, "put this aside". Distinct from the spare `inbox`, the closed tray of the empty table state, and from Downloads, an arrow onto a line. | locations_section.rs `render_stash_row`, render.rs breadcrumb pill |
+| Activity Calendar: previous / next year | `icons/chevron-left.svg` / `chevron-right.svg` ↑ | **Upstream** Lucide, the same pair the viewer uses for Prev / Next: one meaning, stepping through a sequence. | shell/calendar.rs, at either end of the month names |
 | Edit breadcrumb path | `icons/path-edit.svg` | **In-house** text cursor inside an input outline (house style, stroke 1.75), distinct from rename and text-size commands | breadcrumb row tail |
 | Private Mode | `icons/privacy.svg` | **In-house** shield-and-eye (house style, stroke 1.75), distinct from the lock-holder and show/hide glyphs; the existing title-bar button highlights in place while active | render.rs title bar (sole visible Private Mode affordance) |
 | Verify Integrity report header | `icons/hard-drive.svg` ↑ | Lucide `hard-drive`, from the spare upstream pool. | `IntegrityView` report header |

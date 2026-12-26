@@ -54,9 +54,13 @@ keep the UI off the I/O path.
   subtree walk, and OS-index-backed global search (Spotlight / MFT / Tracker).
 - [FLAT_VIEW.md](FLAT_VIEW.md): an uncapped recursive list with a relative
   Path column, surface-local storage, progress and cancellation.
+- [ACTIVITY_CALENDAR.md](ACTIVITY_CALENDAR.md): a year of days above the
+  listing, tinted by modification activity; a click filters to a day.
 
 ## Navigation and interaction
 
+- [STASH.md](STASH.md): a list of items set aside from any folder, shown
+  as one listing for a later action.
 - [FAVORITES.md](FAVORITES.md): sidebar favorites/bookmarks model,
   drag-and-drop, and acceptance checklist.
 - [SIDEBAR_LAYOUT.md](SIDEBAR_LAYOUT.md): persistent section order,

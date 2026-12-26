@@ -41,7 +41,12 @@ pub(super) const LISTING_FIRST_PAINT_POLL: std::time::Duration =
 #[derive(Default)]
 pub(super) struct LoadUiUpdate {
     pub batch: Option<LoadBatch>,
-    pub done: Option<(Option<EnumerationError>, HiddenSummary, FilterSummary)>,
+    pub done: Option<(
+        Option<EnumerationError>,
+        HiddenSummary,
+        FilterSummary,
+        ActivityDays,
+    )>,
 }
 
 impl LoadUiUpdate {
@@ -55,8 +60,8 @@ impl LoadUiUpdate {
                 Some(batch) => batch.append(next),
                 None => self.batch = Some(next),
             },
-            LoadMsg::Done(error, hidden, filtered) => {
-                self.done = Some((error, hidden, filtered));
+            LoadMsg::Done(error, hidden, filtered, days) => {
+                self.done = Some((error, hidden, filtered, days));
             }
         }
     }
@@ -93,6 +98,16 @@ pub struct FilterSummary {
     pub bytes: u64,
 }
 
+/// What the activity calendar draws for a listing: its entries per local
+/// day, and the zone offset those days were cut with. Counted over the
+/// entries the filter accepts once its modification-date terms are set
+/// aside, so a chosen day stays surrounded by the others.
+#[derive(Clone, Debug, Default)]
+pub struct ActivityDays {
+    pub counts: ferail_core::activity_calendar::DayCounts,
+    pub tz_offset_secs: i64,
+}
+
 pub(super) enum LoadMsg {
     Batch(LoadBatch),
     /// End of stream: the enumeration error (if any) and the totals of
@@ -101,7 +116,13 @@ pub(super) enum LoadMsg {
     /// per-batch because `Done` is sent exactly once and never dropped
     /// (empty batches are), and the status bar only needs the final
     /// figures.
-    Done(Option<EnumerationError>, HiddenSummary, FilterSummary),
+    /// Last come the per-day counts for the activity calendar.
+    Done(
+        Option<EnumerationError>,
+        HiddenSummary,
+        FilterSummary,
+        ActivityDays,
+    ),
 }
 
 /// Clock + local-zone context for resolving the filter's date tokens
@@ -123,12 +144,17 @@ pub(super) fn run_directory_load_streaming(
     cancel: Arc<AtomicBool>,
     tx: async_channel::Sender<LoadMsg>,
 ) {
-    let expr = FilterExpr::parse(filter_text.trim(), filter_date_ctx());
+    let date_ctx = filter_date_ctx();
+    let expr = FilterExpr::parse(filter_text.trim(), date_ctx);
+    let mut days = ActivityDays {
+        tz_offset_secs: date_ctx.tz_offset_secs,
+        ..Default::default()
+    };
     let mut hidden = HiddenSummary::default();
     let mut filtered = FilterSummary::default();
     let error = fs.enumerate_streaming(&path, DEFAULT_ENUMERATION_BATCH, &cancel, |entries| {
         let (mut batch, skipped, excluded) =
-            filter_directory_batch(&fs, entries, show_hidden, &expr);
+            filter_directory_batch(&fs, entries, show_hidden, &expr, &mut days);
         // Known folder sizes travel with the rows, so the first sort by
         // Size is already the right one.
         if let Some(sizes) = &mut sizes {
@@ -142,7 +168,7 @@ pub(super) fn run_directory_load_streaming(
             cancel.store(true, Ordering::Relaxed);
         }
     });
-    let _ = tx.send_blocking(LoadMsg::Done(error, hidden, filtered));
+    let _ = tx.send_blocking(LoadMsg::Done(error, hidden, filtered, days));
 }
 
 fn filter_directory_batch(
@@ -150,6 +176,7 @@ fn filter_directory_batch(
     entries: Vec<FileEntry>,
     show_hidden: bool,
     expr: &FilterExpr,
+    days: &mut ActivityDays,
 ) -> (LoadBatch, HiddenSummary, FilterSummary) {
     // Hidden partition FIRST, text filter second: the hidden summary
     // must not change while the user types a filter, so it counts every
@@ -168,8 +195,15 @@ fn filter_directory_batch(
     // where the magic-detected text is the only place those phrases
     // appear. Structured tokens (size:, mod:, locked:, …) test the
     // row's cached metadata fields, never fresh I/O.
+    let (rest, dates) = expr.split_modified();
     let (entries, excluded): (Vec<FileEntry>, Vec<FileEntry>) =
-        visible.into_iter().partition(|e| expr.matches_entry(e));
+        visible.into_iter().partition(|e| {
+            let counted = rest.matches_entry(e);
+            if counted {
+                days.counts.add(e.mtime_unix, days.tz_offset_secs);
+            }
+            counted && dates.metadata_matches(e)
+        });
     let filtered = FilterSummary {
         count: excluded.len(),
         bytes: excluded.iter().map(|e| e.shown_size()).sum(),
@@ -227,7 +261,13 @@ mod filter_tests {
     ) -> (Vec<String>, HiddenSummary, FilterSummary) {
         let fs = NativeFs::new();
         let expr = FilterExpr::parse(needle, filter_date_ctx());
-        let (batch, hidden, filtered) = filter_directory_batch(&fs, entries, show_hidden, &expr);
+        let (batch, hidden, filtered) = filter_directory_batch(
+            &fs,
+            entries,
+            show_hidden,
+            &expr,
+            &mut ActivityDays::default(),
+        );
         (
             batch
                 .entries

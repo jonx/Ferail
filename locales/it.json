@@ -35,6 +35,7 @@
     "About {app_name}": "Informazioni su {app_name}",
     "Access": "Accesso",
     "Access required": "Accesso richiesto",
+    "Activity Calendar": "Calendario attività",
     "Activity trail": "Registro attività",
     "Actual": "Effettivo",
     "Actual Size": "Dimensioni reali",
@@ -812,6 +813,7 @@
     "New name": "Nuovo nome",
     "New password": "Nuova password",
     "Next Tab": "Scheda successiva",
+    "Next year": "Anno successivo",
     "No active tasks.": "Nessuna attività in corso.",
     "No activity recorded yet.": "Nessuna attività ancora registrata.",
     "No applications found": "Nessuna applicazione trovata",
@@ -845,6 +847,7 @@
     "Not supported by {format} archives.": "Non supportato dagli archivi {format}.",
     "Nothing copied yet. Files you copy or cut appear here.": "Non hai ancora copiato nulla. I file che copi o tagli compaiono qui.",
     "Nothing could be read from the archive": "Impossibile leggere il contenuto dell'archivio",
+    "Nothing modified on {date}": "Nessuna modifica il {date}",
     "Nothing to save yet. Type in the filter field and press Enter to search, then save the results.": "Ancora niente da salvare. Digita nel campo filtro e premi Invio per cercare, poi salva i risultati.",
     "Nothing to undo": "Nessuna operazione da annullare",
     "Nov": "Nov",
@@ -1705,6 +1708,42 @@
       "one": "{n} elemento nascosto o escluso dal filtro.",
       "other": "Tutti i {n} elementi nascosti o esclusi dal filtro."
     },
+    "{n} item modified on {date}": {
+      "one": "{n} elemento modificato il {date}",
+      "other": "{n} elementi modificati il {date}"
+    },
+    "Stash": "Stash",
+    "The Stash": "Lo Stash",
+    "Show Stash": "Mostra Stash",
+    "Empty Stash": "Svuota Stash",
+    "Add to Stash": "Aggiungi allo Stash",
+    "Remove from Stash": "Rimuovi dallo Stash",
+    "Add to / Remove from Stash": "Aggiungi allo / rimuovi dallo Stash",
+    "What Is the Stash?": "Che cos’è lo Stash?",
+    "Already in the Stash": "Già nello Stash",
+    "Listing the Stash": "Elenco dello Stash",
+    "Stash: drop items here to set them aside for a later action": "Stash: trascina qui gli elementi per metterli da parte per un’azione successiva",
+    "A place to gather items from different folders, for one action later.": "Un posto dove raccogliere elementi da cartelle diverse, per un’azione successiva.",
+    "Drop files and folders on Stash in the sidebar, or right-click them and choose Add to Stash.": "Trascina file e cartelle su Stash nella barra laterale, oppure fai clic destro e scegli Aggiungi allo Stash.",
+    "Click Stash to see them together in one list, each with the folder it lives in.": "Fai clic su Stash per vederli insieme in un unico elenco, ciascuno con la cartella in cui si trova.",
+    "Select them there and run any command: compress, copy, move, rename, trash.": "Selezionali lì ed esegui qualsiasi comando: comprimi, copia, sposta, rinomina, sposta nel cestino.",
+    "Stashing moves and copies nothing: the Stash only remembers where the items are. It is kept until you empty it.": "Lo Stash non sposta e non copia nulla: ricorda soltanto dove si trovano gli elementi. Viene conservato finché non lo svuoti.",
+    "Stash · {n} item": {
+      "one": "Stash · {n} elemento",
+      "other": "Stash · {n} elementi"
+    },
+    "Stash: {n} item set aside": {
+      "one": "Stash: {n} elemento messo da parte",
+      "other": "Stash: {n} elementi messi da parte"
+    },
+    "{n} item added to the Stash": {
+      "one": "{n} elemento aggiunto allo Stash",
+      "other": "{n} elementi aggiunti allo Stash"
+    },
+    "{n} stashed item no longer exists and was removed from the Stash": {
+      "one": "{n} elemento dello Stash non esiste più ed è stato rimosso",
+      "other": "{n} elementi dello Stash non esistono più e sono stati rimossi"
+    },
     "{n} item was already in the archive and was left alone: {names}": {
       "one": "{n} elemento era già nell'archivio ed è stato lasciato invariato: {names}",
       "other": "{n} elementi erano già nell'archivio e sono stati lasciati invariati: {names}"
@@ -1874,6 +1913,7 @@
     "this is the English source catalog, not a translation": "questo è il catalogo sorgente inglese, non una traduzione",
     "{error}; original item preserved at {path}": "{error}; l’elemento originale è conservato in {path}",
     "{minutes} min {seconds} s": "{minutes} min {seconds} s",
+    "{month} {day}, {year}": "{day} {month} {year}",
     "{ms} ms": "{ms} ms",
     "{path} already exists": "{path} esiste già",
     "Changes since the previous scan: available when this scan finishes": "Modifiche dalla scansione precedente: disponibili al termine di questa scansione",
@@ -1917,6 +1957,7 @@
     "No duplicates found": "Nessun duplicato trovato",
     "No folder changed noticeably": "Nessuna cartella è cambiata in modo significativo",
     "Previous scan {when}: {delta}": "Scansione precedente {when}: {delta}",
+    "Previous year": "Anno precedente",
     "Replace older files?": "Sostituire i file più vecchi?",
     "NTFS index (administrator)": "Indice NTFS (amministratore)",
     "NTFS index": "Indice NTFS",

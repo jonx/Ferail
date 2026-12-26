@@ -13,7 +13,7 @@ instead.
 
 | | |
 | --- | --- |
-| Release | **0.8.8**, published on macOS, Windows and Linux |
+| Release | **0.8.9**, published on macOS, Windows and Linux |
 | Daily driver | macOS (Apple silicon), signed and notarized |
 | Toolchain | Rust `1.97.1`; MSRV `1.97` |
 | UI stack | gpui-component 0.7.1 (gpui-kit), GPUI `gpui-pre` 0.3.8 (Zed `279fe07`), both from crates.io |
@@ -72,6 +72,8 @@ the rest is tracked in [TODO.md](../TODO.md).
 | [ferail-windows-instances-tabs-spec.md](features/ferail-windows-instances-tabs-spec.md) | Partial | Process/window state split, tabs, closed-tab undo, and shared caches are in place; full multi-window/tear-off completion remains open. |
 | [FILE_OPS.md](features/FILE_OPS.md) | Shipped with follow-ups | Copy, cut, paste, move, trash, Put Back, collision policy, progress, cancellation, undo, and platform integration ship; mutation toast/undo gaps remain open. |
 | [FLAT_VIEW.md](features/FLAT_VIEW.md) | Shipped with follow-ups | Uncapped, cancellable recursive file snapshot on the existing virtualized table, with scan-local identity, compact path arena, relative Path column, progress, Refresh, and in-memory filtering; compact rows, async indexes and page-backed scale remain. |
+| [ACTIVITY_CALENDAR.md](features/ACTIVITY_CALENDAR.md) | Shipped (macOS) | A year of days or more, across the full width, above a folder listing or Flat View, tinted relative to the active days; click or drag writes a `mod:` filter term; year arrows. Checked on a tree of 2.291.061 files. Windows and Linux untested. |
+| [STASH.md](features/STASH.md) | Shipped (macOS) | A sidebar row that takes dropped items and **Add to Stash**; one listing with a Path column for every stashed item; shared by all windows and saved across restarts. Drag and drop onto the row is not verified by a capture; Windows and Linux are unverified. |
 | [FREEZE_DIAGNOSTICS.md](features/FREEZE_DIAGNOSTICS.md) | Shipped | Freeze and stuck-shutdown reporting: the watchdog names what outlived a quit and writes a report instead of leaving a headless process. |
 | [FRESHNESS.md](features/FRESHNESS.md) | Shipped with follow-ups | Keeps subtree-derived caches (folder sizes, Get Info "Calculate") honest via mtime + TTL validity, exact ancestor invalidation on in-app mutations, and a forced refresh when the window returns to the foreground; multi-parent moves and a live-watch upgrade path remain open. |
 | [SIZES.md](features/SIZES.md) | Shipped | Shows the room a file takes on disk when it is notably less than its content (sparse, compressed, cloud-only files), with the content length beside it, across the Size column, folder sizes, totals, filter, Get Info and Disk Usage. |
@@ -85,7 +87,7 @@ the rest is tracked in [TODO.md](../TODO.md).
 | [mac_port.md](features/mac_port.md) | Shipped with follow-ups | macOS is the primary implementation path; remaining items are mostly packaging, polish, and verification. |
 | [MAGIC_DESCRIPTION.md](features/MAGIC_DESCRIPTION.md) | Shipped | Format/Description columns, mismatch cues, quarantine badges, and structured descriptions ship. |
 | [MAGIC_SNIFFING.md](features/MAGIC_SNIFFING.md) | Shipped with follow-ups | Structured magic detector, DB cache, async prefetch, and quarantine fusion ship; long-tail formats, cloud skip rules, and debug views remain open. |
-| [MEDIA-TAGS.md](features/MEDIA-TAGS.md) | Shipped with follow-ups | lofty-backed audio tags/properties/cover: Get Info Media section, cross-platform cover art in preview/grid, and the rich audio Description line ship; in-viewer audio playback and a waveform preview remain open. |
+| [MEDIA-TAGS.md](features/MEDIA-TAGS.md) | Shipped with follow-ups | lofty-backed audio tags/properties/cover: Get Info Media section, cross-platform cover art in preview/grid, and the rich audio Description line, in-viewer playback and a waveform in the preview pane ship; an audible-output pass on a real run and an Opus waveform remain open. |
 | [METADATA_DB.md](features/METADATA_DB.md) | Shipped | SQLite metadata DB, schema versioning, favorites, file metadata, folder usage, and cache reset scopes ship. |
 | [MOUSE_PREDICTOR.md](features/MOUSE_PREDICTOR.md) | Future | Design note only; no pointer prediction/prewarm scheduler is implemented yet. |
 | [NON_NEGOTIABLE.md](features/NON_NEGOTIABLE.md) | Reference | Reusable method for making a project rule unbreakable for coding agents: canonical doctrine + named hazards + sanctioned path + lint wall + runtime tripwires + verification ritual + violation ledger. Uses the Prime Directive hardening as the worked example. |

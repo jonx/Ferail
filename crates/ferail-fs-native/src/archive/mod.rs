@@ -1033,57 +1033,10 @@ pub fn materialize_archive_entry(
 }
 
 /// Publish without replacing an entry that appeared after Finder chose the
-/// promise URL. `renameatx_np(RENAME_EXCL)` makes the check and rename one
-/// atomic kernel operation on macOS, closing the same destination-name race
-/// guarded elsewhere in the extraction pipeline.
-#[cfg(target_os = "macos")]
+/// promise URL, closing the same destination-name race guarded elsewhere in
+/// the extraction pipeline.
 fn publish_promised_entry(staged: &Path, target: &Path) -> Result<(), ArchiveError> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt as _;
-
-    const AT_FDCWD: libc::c_int = -2;
-    const RENAME_EXCL: u32 = 0x0000_0004;
-    unsafe extern "C" {
-        fn renameatx_np(
-            from_fd: libc::c_int,
-            from: *const libc::c_char,
-            to_fd: libc::c_int,
-            to: *const libc::c_char,
-            flags: u32,
-        ) -> libc::c_int;
-    }
-
-    let from = CString::new(staged.as_os_str().as_bytes()).map_err(|_| {
-        ArchiveError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "archive drag staging path contains a NUL byte",
-        ))
-    })?;
-    let to = CString::new(target.as_os_str().as_bytes()).map_err(|_| {
-        ArchiveError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "archive drag destination contains a NUL byte",
-        ))
-    })?;
-    // SAFETY: both C strings live through the call; AT_FDCWD makes the paths
-    // absolute/working-directory relative exactly as std::fs would.
-    if unsafe { renameatx_np(AT_FDCWD, from.as_ptr(), AT_FDCWD, to.as_ptr(), RENAME_EXCL) } == 0 {
-        Ok(())
-    } else {
-        Err(ArchiveError::Io(std::io::Error::last_os_error()))
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn publish_promised_entry(staged: &Path, target: &Path) -> Result<(), ArchiveError> {
-    if target.exists() {
-        return Err(ArchiveError::Io(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "the promised destination already exists",
-        )));
-    }
-    std::fs::rename(staged, target)?;
-    Ok(())
+    crate::rename::rename_no_replace(staged, target).map_err(ArchiveError::Io)
 }
 
 fn create_drag_stage(parent: &Path) -> Result<PathBuf, ArchiveError> {
@@ -1143,9 +1096,23 @@ pub fn convert_archive(
     scratch::set_private_permissions(&stage, 0o700);
     let _stage_guard = ConversionTemp::directory(stage.clone());
 
+    // Members are unpacked beside the source, unless macOS would add `._`
+    // files there: those would end up in the new archive, or replace members
+    // of that name. Then they go through the local temporary folder.
+    let members = stage.join("members");
+    #[cfg(target_os = "macos")]
+    let members = if keeps_sidecars(&stage)? {
+        unique_conversion_path(&std::env::temp_dir(), source, "members", None)?
+    } else {
+        members
+    };
+    std::fs::create_dir(&members)?;
+    scratch::set_private_permissions(&members, 0o700);
+    let _members_guard = ConversionTemp::directory(members.clone());
+
     let extracted = extract_all(
         source,
-        &stage,
+        &members,
         ExtractOptions {
             password: opts.input_password,
             overwrite: false,
@@ -1164,7 +1131,7 @@ pub fn convert_archive(
     check_cancel(cancel)?;
 
     let mut top_level = Vec::new();
-    for entry in std::fs::read_dir(&stage)? {
+    for entry in std::fs::read_dir(&members)? {
         top_level.push(entry?.path());
     }
     top_level.sort();
@@ -1219,9 +1186,6 @@ pub fn convert_archive(
         &output_stem,
         opts.target.canonical_extension(),
     )?;
-    // DOS Rename consumes the partial; hard-link publication leaves it behind.
-    #[cfg(not(target_os = "aros"))]
-    std::fs::remove_file(&partial)?;
     drop(partial_guard);
     Ok(ConvertOutcome {
         output,
@@ -1286,7 +1250,7 @@ fn publish_conversion(
             format!("{stem} {n}.{extension}")
         };
         let candidate = crate::paths::join_display_leaf(parent, &leaf)?;
-        match publish_without_replacing(partial, &candidate) {
+        match crate::rename::rename_no_replace(partial, &candidate) {
             Ok(()) => return Ok(candidate),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(ArchiveError::Io(error)),
@@ -1298,17 +1262,30 @@ fn publish_conversion(
     )))
 }
 
-// std::fs::rename uses the C rename contract (replace destination), and link()
-// is unavailable on AROS. DOS Rename sends ACTION_RENAME_OBJECT, whose RAM
-// and AFS+ handlers reject an existing destination without removing it.
-#[cfg(not(target_os = "aros"))]
-fn publish_without_replacing(source: &Path, target: &Path) -> std::io::Result<()> {
-    std::fs::hard_link(source, target)
-}
-
-#[cfg(target_os = "aros")]
-fn publish_without_replacing(source: &Path, target: &Path) -> std::io::Result<()> {
-    crate::rename::rename_no_replace(source, target)
+/// Whether macOS keeps extended attributes in `._` files on the volume of
+/// `dir`, a folder private to Ferail. It does on exFAT, FAT and some network
+/// shares.
+#[cfg(target_os = "macos")]
+fn keeps_sidecars(dir: &Path) -> std::io::Result<bool> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let probe = dir.join("probe");
+    std::fs::File::create_new(&probe)?;
+    let path = std::ffi::CString::new(probe.as_os_str().as_bytes())?;
+    // SAFETY: every pointer is live and nul terminated where required, and
+    // the value length matches the value.
+    unsafe {
+        libc::setxattr(
+            path.as_ptr(),
+            c"com.ferail.probe".as_ptr(),
+            b"1".as_ptr().cast(),
+            1,
+            0,
+            0,
+        );
+    }
+    let found = dir.join("._probe").symlink_metadata().is_ok();
+    std::fs::remove_file(&probe)?;
+    Ok(found)
 }
 
 struct ConversionTemp {

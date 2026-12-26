@@ -9,6 +9,11 @@ snapshot version the gpui-component release declares in its own workspace
 manifest (`gpui = { package = "gpui-pre", version = "=…" }`). Two snapshots in
 the graph are two incompatible GPUIs.
 
+## Unreleased
+
+- Add symphonia 0.6.1 (MPL-2.0, unmodified) to decode audio for the preview
+  pane's waveform, with only the audio codecs and containers it needs.
+
 ## 2026-12-15 - Ferail 0.8.2
 
 - Migrate ZIP processing to zip 9.9.0, including the AES reader and

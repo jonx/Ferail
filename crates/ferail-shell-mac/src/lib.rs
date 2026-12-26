@@ -1179,6 +1179,51 @@ pub fn clipboard_read_file_urls_with_operation() -> (Vec<std::path::PathBuf>, Cl
     (clipboard_read_file_urls(), ClipboardFileOperation::Copy)
 }
 
+/// The image on the general pasteboard, as its file extension and its bytes,
+/// untouched. `None` when there is none, or when plain text comes with it: a
+/// copied paragraph is not an image to save. Main-thread only.
+#[cfg(target_os = "macos")]
+pub fn clipboard_read_image() -> Option<(&'static str, Vec<u8>)> {
+    objc2_foundation::MainThreadMarker::new()?;
+    let pasteboard = unsafe { objc2_app_kit::NSPasteboard::generalPasteboard() };
+    image_on(&pasteboard)
+}
+
+#[cfg(target_os = "macos")]
+fn image_on(pasteboard: &objc2_app_kit::NSPasteboard) -> Option<(&'static str, Vec<u8>)> {
+    use objc2_foundation::NSString;
+    const TEXT: &str = "public.utf8-plain-text";
+    // Most useful first: apps often offer the same picture in several types.
+    const TYPES: [(&str, &str); 9] = [
+        ("public.png", "png"),
+        ("public.jpeg", "jpg"),
+        ("org.webmproject.webp", "webp"),
+        ("com.compuserve.gif", "gif"),
+        ("public.svg-image", "svg"),
+        ("com.microsoft.bmp", "bmp"),
+        ("public.tiff", "tiff"),
+        ("com.microsoft.ico", "ico"),
+        ("public.pbm", "pnm"),
+    ];
+    let offered = unsafe { pasteboard.types() }?;
+    let offers = |name: &str| unsafe { offered.containsObject(&NSString::from_str(name)) };
+    if offers(TEXT) {
+        return None;
+    }
+    TYPES
+        .into_iter()
+        .filter(|(name, _)| offers(name))
+        .find_map(|(name, extension)| {
+            let data = unsafe { pasteboard.dataForType(&NSString::from_str(name)) }?;
+            (!data.is_empty()).then(|| (extension, data.bytes().to_vec()))
+        })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn clipboard_read_image() -> Option<(&'static str, Vec<u8>)> {
+    None
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn clipboard_read_file_urls() -> Vec<std::path::PathBuf> {
     Vec::new()
@@ -2317,5 +2362,42 @@ mod terminal_tests {
         let reported = std::fs::canonicalize(recorded.lines().next().unwrap()).unwrap();
         assert_eq!(reported, std::fs::canonicalize(&target).unwrap());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod clipboard_image_tests {
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::{NSData, NSString};
+
+    // A private pasteboard: the user's clipboard is never touched.
+    fn holding(items: &[(&str, &[u8])]) -> objc2::rc::Retained<NSPasteboard> {
+        unsafe {
+            let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+            pasteboard.clearContents();
+            for (name, bytes) in items {
+                let data = NSData::with_bytes(bytes);
+                assert!(pasteboard.setData_forType(Some(&data), &NSString::from_str(name)));
+            }
+            pasteboard
+        }
+    }
+
+    #[test]
+    fn an_image_is_read_untouched_and_png_wins() {
+        let both = holding(&[("public.tiff", b"tiff bytes"), ("public.png", b"png\0bytes")]);
+        assert_eq!(super::image_on(&both), Some(("png", b"png\0bytes".to_vec())));
+        let tiff = holding(&[("public.tiff", b"tiff bytes")]);
+        assert_eq!(super::image_on(&tiff), Some(("tiff", b"tiff bytes".to_vec())));
+    }
+
+    #[test]
+    fn text_is_not_an_image() {
+        let text = holding(&[
+            ("public.utf8-plain-text", b"hello"),
+            ("public.png", b"png bytes"),
+        ]);
+        assert_eq!(super::image_on(&text), None);
+        assert_eq!(super::image_on(&holding(&[])), None);
     }
 }

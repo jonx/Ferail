@@ -38,6 +38,7 @@ pub mod location_data;
 pub mod linux_trash;
 mod magic;
 pub mod media;
+pub mod waveform;
 pub mod paths;
 pub mod perceptual;
 pub mod rename;

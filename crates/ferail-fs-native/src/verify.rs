@@ -604,11 +604,9 @@ pub fn generate_manifest(
     }
     writer.sync_all()?;
     drop(writer);
-    // Atomic no-clobber publication. Both names are in one directory, so the
-    // hard link cannot cross devices. Leaving the temp cleanup armed ensures
-    // every failure path removes only Ferail's private file.
-    std::fs::hard_link(&temp, output)?;
-    std::fs::remove_file(&temp)?;
+    // Publish without replacing. Leaving the temp cleanup armed ensures every
+    // failure path removes only Ferail's private file.
+    crate::rename::rename_no_replace(&temp, output)?;
     cleanup.0 = None;
     Ok(GenerateReport {
         entries_written: written,

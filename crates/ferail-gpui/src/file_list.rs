@@ -539,6 +539,10 @@ pub struct FileListDelegate {
     /// model and clearing the field never rescans the filesystem.
     flat_filtered_entries: Vec<FileEntry>,
     flat_filter_text: String,
+    /// Entries per local day for the activity calendar. An ordinary listing
+    /// receives them from its loader when the read ends; a Flat surface
+    /// keeps them up to date itself, batch by batch.
+    activity_days: crate::shell::ActivityDays,
     /// At most one viewport detail worker runs per surface. Rapid scrolling
     /// replaces this pending range instead of spawning an unbounded train of
     /// magic/xattr workers for viewports the user has already left.
@@ -664,6 +668,9 @@ pub struct FileListDelegate {
     /// a load, from a lexical test on the path, so the context menu can branch
     /// on it without asking the filesystem anything at menu-open time.
     pub browsing_trash: bool,
+    /// The rows are the Stash listing: the row menu offers Remove from
+    /// Stash where it otherwise offers Add to Stash. Reset by `clear`.
+    pub stash_listing: bool,
     /// Lazily-built drag payload for the CURRENT selection, shared by
     /// every selected row's `on_drag`. Built once on the first
     /// selected-row render after a selection/model change; without it
@@ -1324,15 +1331,25 @@ fn flat_filter_expr(text: &str) -> ferail_core::filter_expr::FilterExpr {
     )
 }
 
-fn flat_entry_matches(
+/// Whether a Flat row passes `rest`, the filter without its
+/// modification-date terms. A row that does is counted for the activity
+/// calendar, whatever those date terms then decide.
+fn flat_entry_counted(
     paths: &FlatPathStore,
     entry: &FileEntry,
-    expr: &ferail_core::filter_expr::FilterExpr,
+    rest: &ferail_core::filter_expr::FilterExpr,
+    days: &mut crate::shell::ActivityDays,
 ) -> bool {
-    let directory = paths.display_directory(entry.id).unwrap_or_default();
-    let (format, _) = entry.format_label();
-    let haystack = format!("{}/{} {}", directory, entry.display_name, format).to_lowercase();
-    expr.text_matches(&haystack) && expr.metadata_matches(entry)
+    let matches = rest.is_empty() || {
+        let directory = paths.display_directory(entry.id).unwrap_or_default();
+        let (format, _) = entry.format_label();
+        let haystack = format!("{}/{} {}", directory, entry.display_name, format).to_lowercase();
+        rest.text_matches(&haystack) && rest.metadata_matches(entry)
+    };
+    if matches {
+        days.counts.add(entry.mtime_unix, days.tz_offset_secs);
+    }
+    matches
 }
 
 /// Per-column cell widths measured during paint (see
@@ -1419,6 +1436,7 @@ impl FileListDelegate {
             flat_paths: None,
             flat_filtered_entries: Vec::new(),
             flat_filter_text: String::new(),
+            activity_days: Default::default(),
             detail_in_flight: false,
             detail_pending: None,
             detail_cancel: None,
@@ -1447,6 +1465,7 @@ impl FileListDelegate {
             sort_state,
             shell_focus,
             browsing_trash: false,
+            stash_listing: false,
             drag_snapshot: RefCell::new(None),
             archive_drag: RefCell::new(None),
             cached_total_size: std::cell::Cell::new(None),
@@ -1998,12 +2017,22 @@ impl FileListDelegate {
     // `Shell::load_path_for_tab` is the only listing path. Deleted so nobody
     // resurrects a Prime Directive violation.)
 
+    /// The listing's entries per local day, for the activity calendar.
+    pub fn activity_days(&self) -> &crate::shell::ActivityDays {
+        &self.activity_days
+    }
+
+    pub fn set_activity_days(&mut self, days: crate::shell::ActivityDays) {
+        self.activity_days = days;
+    }
+
     pub fn newest_mtime(&self) -> Option<i64> {
         self.newest_mtime
     }
 
     pub fn clear(&mut self) {
         self.newest_mtime = None;
+        self.stash_listing = false;
         if let Some(cancel) = self.detail_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -2133,6 +2162,27 @@ impl FileListDelegate {
         self.apply_effective_sort();
     }
 
+    /// What the Path column shows for a row: its folder below the Flat
+    /// root, or in the Stash listing the folder the item lives in.
+    fn row_directory(&self, id: NodeId) -> Option<SharedString> {
+        if let Some(flat) = &self.flat_paths {
+            return flat.display_directory(id);
+        }
+        let parent = self.paths.get(&id)?.parent()?;
+        Some(ferail_fs_native::paths::display_path(parent).into())
+    }
+
+    /// Turn the listing into the Stash listing: a Path column beside the
+    /// name, since every row comes from a different folder. [`Self::clear`]
+    /// undoes it.
+    pub fn begin_stash_listing(&mut self) {
+        self.stash_listing = true;
+        if !self.is_column_visible("path") {
+            let at = 1.min(self.columns.len());
+            self.columns.insert(at, Column::new("path", column_title("path")).width(320.0));
+        }
+    }
+
     pub fn path_for_entry(&self, id: NodeId) -> Option<PathBuf> {
         if let Some(flat) = &self.flat_paths {
             return flat.path_for(id);
@@ -2155,6 +2205,10 @@ impl FileListDelegate {
 
     pub fn begin_flat(&mut self, root: PathBuf, id_base: u64) {
         self.clear();
+        self.activity_days = crate::shell::ActivityDays {
+            tz_offset_secs: ferail_fs_native::stat_info::local_tz_offset_secs(),
+            ..Default::default()
+        };
         self.flat_paths = Some(FlatPathStore::new(root, id_base));
         // Content analysis (format sniffing, thumbnails) waits for the walk
         // to finish, like an ordinary listing: both read the same volume,
@@ -2178,18 +2232,22 @@ impl FileListDelegate {
             .expect("begin_flat must precede flat batches");
         flat.intern_display_texts(&mut entries);
         flat.append(&entries, &paths);
+        let days = &mut self.activity_days;
         if self.flat_filter_text.trim().is_empty() {
+            for entry in &entries {
+                days.counts.add(entry.mtime_unix, days.tz_offset_secs);
+            }
             self.all_menu_caps.extend(&entries);
             self.newest_mtime = self
                 .newest_mtime
                 .max(entries.iter().map(|e| e.mtime_unix).max());
             self.entries.extend(entries);
         } else {
-            let expr = flat_filter_expr(&self.flat_filter_text);
+            let (rest, dates) = flat_filter_expr(&self.flat_filter_text).split_modified();
             let flat = self.flat_paths.as_ref().expect("flat path arena exists");
-            let (visible, filtered): (Vec<_>, Vec<_>) = entries
-                .into_iter()
-                .partition(|entry| flat_entry_matches(flat, entry, &expr));
+            let (visible, filtered): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| {
+                flat_entry_counted(flat, entry, &rest, days) && dates.metadata_matches(entry)
+            });
             self.all_menu_caps.extend(&visible);
             self.newest_mtime = self
                 .newest_mtime
@@ -2370,14 +2428,19 @@ impl FileListDelegate {
         self.flat_filter_text.push_str(text);
         let mut all = std::mem::take(&mut self.entries);
         all.append(&mut self.flat_filtered_entries);
-        if text.trim().is_empty() {
+        let (rest, dates) = flat_filter_expr(text).split_modified();
+        let days = &mut self.activity_days;
+        days.counts.clear();
+        if rest.is_empty() && dates.is_empty() {
+            for entry in &all {
+                days.counts.add(entry.mtime_unix, days.tz_offset_secs);
+            }
             self.entries = all;
         } else {
-            let expr = flat_filter_expr(text);
             let flat = self.flat_paths.as_ref().expect("flat path arena exists");
-            (self.entries, self.flat_filtered_entries) = all
-                .into_iter()
-                .partition(|entry| flat_entry_matches(flat, entry, &expr));
+            (self.entries, self.flat_filtered_entries) = all.into_iter().partition(|entry| {
+                flat_entry_counted(flat, entry, &rest, days) && dates.metadata_matches(entry)
+            });
         }
         self.newest_mtime = self.entries.iter().map(|e| e.mtime_unix).max();
         self.filtered_out = self.flat_filtered_entries.len();
@@ -3876,11 +3939,7 @@ impl TableDelegate for FileListDelegate {
                     .into_any_element()
             }
             "path" => {
-                let raw_path = self
-                    .flat_paths
-                    .as_ref()
-                    .and_then(|paths| paths.display_directory(entry.id))
-                    .unwrap_or_default();
+                let raw_path = self.row_directory(entry.id).unwrap_or_default();
                 let full_path: SharedString = if crate::private_mode::enabled() {
                     crate::private_mode::present_path(std::path::Path::new(raw_path.as_ref()))
                         .into()
@@ -3957,9 +4016,7 @@ impl TableDelegate for FileListDelegate {
                 })
                 .unwrap_or_default(),
             "path" => self
-                .flat_paths
-                .as_ref()
-                .and_then(|paths| paths.display_directory(entry.id))
+                .row_directory(entry.id)
                 .map(|path| path.to_string())
                 .unwrap_or_default(),
             _ => String::new(),
@@ -4450,6 +4507,21 @@ impl TableDelegate for FileListDelegate {
                 Box::new(ToggleFavoriteForTarget),
             );
         }
+        // Whole-selection command: any item can be set aside, and in the
+        // Stash listing every row is one that can be taken out again.
+        plan = if self.stash_listing {
+            plan.action(
+                ids::TOGGLE_STASH,
+                tr!("Remove from Stash"),
+                Box::new(crate::shell::RemoveFromStash),
+            )
+        } else {
+            plan.action(
+                ids::TOGGLE_STASH,
+                tr!("Add to Stash"),
+                Box::new(crate::shell::AddToStash),
+            )
+        };
 
         // Build submenu Entities via `PopupMenu::build`, which only
         // needs `&mut App` (which we have via Context<TableState>'s

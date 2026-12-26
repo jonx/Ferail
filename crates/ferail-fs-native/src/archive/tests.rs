@@ -1742,14 +1742,13 @@ fn conversion_publication_rejects_collision_without_touching_either_file() {
     let target = dir.path().join("existing archive with spaces");
     fs::write(&source, b"new archive bytes").unwrap();
     fs::write(&target, b"old archive bytes").unwrap();
-    let error = super::publish_without_replacing(&source, &target).unwrap_err();
+    let error = crate::rename::rename_no_replace(&source, &target).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
     assert_eq!(fs::read(&source).unwrap(), b"new archive bytes");
     assert_eq!(fs::read(&target).unwrap(), b"old archive bytes");
     fs::remove_file(&target).unwrap();
-    super::publish_without_replacing(&source, &target).unwrap();
+    crate::rename::rename_no_replace(&source, &target).unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"new archive bytes");
-    #[cfg(target_os = "aros")]
     assert!(!source.exists());
 }
 
@@ -1846,4 +1845,62 @@ fn rar_is_read_only_and_absent_from_the_create_picker() {
     assert!(caps.can_browse && caps.can_extract);
     assert!(!caps.can_create);
     assert!(!Format::creatable_multi_file().contains(&Format::Rar));
+}
+
+/// Point `FERAIL_TEST_VOLUME` at a mounted exFAT or FAT volume, where macOS
+/// keeps extended attributes in `._` files.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "needs a mounted exFAT or FAT volume"]
+fn conversion_on_a_volume_with_sidecars_keeps_the_members_exact() {
+    let volume = std::env::var_os("FERAIL_TEST_VOLUME").expect("FERAIL_TEST_VOLUME");
+    let dir = TempDir(Path::new(&volume).join("ferail-convert-test"));
+    fs::create_dir(dir.path()).unwrap();
+    let source = dir.path().join("source.zip");
+    // One member is itself a `._` file, as archives made on a Mac contain.
+    build_zip(
+        &source,
+        &[
+            ("project/._a.txt", b"member"),
+            ("project/a.txt", b"alpha"),
+            ("project/sub/b.txt", b"beta"),
+        ],
+    );
+    for target in [Format::Zip, Format::TarGz, Format::SevenZ] {
+        let (progress, cancel) = rig();
+        let converted = convert_archive(
+            &source,
+            "converted",
+            ConvertOptions {
+                target,
+                level: Default::default(),
+                input_password: None,
+                output_password: None,
+            },
+            &progress,
+            &cancel,
+        )
+        .unwrap();
+        let out = TempDir::new("sidecar-result");
+        let (progress, cancel) = rig();
+        extract_all(
+            &converted.output,
+            out.path(),
+            ExtractOptions::default(),
+            &progress,
+            &cancel,
+        )
+        .unwrap();
+        let read = |name: &str| fs::read(out.path().join(name)).unwrap();
+        assert_eq!(read("project/._a.txt"), b"member");
+        assert_eq!(read("project/a.txt"), b"alpha");
+        assert_eq!(read("project/sub/b.txt"), b"beta");
+        assert_eq!(read_toc(&converted.output, None).unwrap().file_count(), 3);
+    }
+    let left: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.contains("ferail"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }

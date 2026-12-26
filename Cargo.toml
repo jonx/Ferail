@@ -23,7 +23,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.8.8"
+version = "0.8.9"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 rust-version = "1.97"
@@ -89,6 +89,13 @@ sysinfo     = { version = "0.31", default-features = false, features = ["system"
 # tags, audio properties, and embedded cover art. Pure Rust, MIT/Apache-2.0.
 # Its MSRV (1.85) is what set this workspace's rust-version.
 lofty       = "0.24"
+# Audio decoder for the preview pane's waveform (lofty reads tags, not
+# samples). Pure Rust, MPL-2.0 and unmodified. No Opus decoder upstream.
+symphonia   = { version = "0.6.1", default-features = false, features = [
+    "opt-simd", "id3v1", "id3v2", "ape",
+    "aac", "adpcm", "alac", "flac", "mpa", "pcm", "vorbis",
+    "aiff", "caf", "isomp4", "ogg", "wav",
+] }
 # Native filesystem timestamp writes used by Get Info. Patched below to the
 # in-repo AROS-aware copy, so every target resolves the same implementation.
 filetime    = "0.2"

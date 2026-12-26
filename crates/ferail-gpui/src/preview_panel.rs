@@ -612,6 +612,33 @@ impl PreviewPanel {
                 };
 
                 let mut col = v_flex().gap_3();
+                // Audio waveform, above the cover: the cover's height is the
+                // user's, and a tall one would push the bars out of view. The
+                // box is there from the start for an audio file name, so
+                // nothing below moves when the bars land.
+                if !is_dir && !private {
+                    let state = self.process.waveform_cache.borrow().get(&full_path);
+                    let bars = match state {
+                        Some(crate::waveform::WaveformState::Ready(bars)) => Some(bars),
+                        Some(crate::waveform::WaveformState::Pending)
+                            if ferail_fs_native::media::is_audio_candidate(&full_path, None) =>
+                        {
+                            Some(Default::default())
+                        }
+                        _ => None,
+                    };
+                    if let Some(bars) = bars {
+                        col = col.child(
+                            div()
+                                .w_full()
+                                .h(rems(3.5))
+                                .p_2()
+                                .rounded(cx.theme().radius)
+                                .bg(cx.theme().secondary.opacity(0.5))
+                                .child(crate::waveform::element(bars, cx.theme().primary)),
+                        );
+                    }
+                }
                 if is_dir && !private {
                     if let Some(state) = self.process.folder_sidecar_cache.borrow().get(&full_path)
                     {

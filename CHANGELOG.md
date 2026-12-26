@@ -8,6 +8,29 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+## 0.8.9 - 2026-12-26
+
+- **Set files aside from anywhere, then act on them together: the Stash.**
+  Drop files and folders on the new **Stash** row at the end of the sidebar's
+  Locations, or right-click them and choose **Add to Stash**. Clicking Stash
+  lists everything you set aside in one place, each item with the folder it
+  lives in, and the usual commands work there: compress them into one
+  archive, copy, move, rename, trash. Stashing moves nothing, the list is
+  kept between sessions, and clicking an empty Stash explains it.
+- **See when a folder was active, and jump to a day.** The new calendar
+  button in the toolbar (also **View ▸ Activity Calendar**) puts a year of
+  days above the list, more in a wide window, each one greener the more items were last modified
+  that day. Click a day to list only its items, drag across several for a
+  period, click again to return to everything. Point at a day to read its
+  date and count, and use the arrows beside the month names for earlier
+  years. With Include Subfolders it covers the whole tree, and fills in
+  while a large tree is still being read. It shows the last change of each
+  item, not every change it ever had.
+- **See the shape of a sound in the preview pane.** Select an MP3, M4A, FLAC,
+  OGG, WAV or AIFF file and its waveform appears above the cover, so quiet
+  intros, silences and loud passages show before you play anything. Recordings
+  over three hours and files still in the cloud are left alone, and Opus files
+  have no waveform yet.
 - **Going into a folder and back no longer makes the list jump.** Folder
   sizes already measured are shown at once with the rows; they used to appear
   only after a second and a half without touching anything, so a list sorted
@@ -21,6 +44,26 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 - **Arriving sizes no longer reorder the list under the pointer.** Rows move
   at most once a second, and only while you are not clicking, typing or
   scrolling.
+- **Renaming and moving work again on exFAT and FAT32 drives.** Since 0.8.2,
+  renaming an item, or moving it within the same USB stick or memory card,
+  failed with "Operation not supported". Those formats lack the macOS call
+  that refuses to overwrite an existing item. Ferail now reserves the new
+  name first on such drives, so nothing gets overwritten there either.
+- **Copying a folder between exFAT or FAT32 drives no longer fails with "File
+  exists".** macOS stores extra file information there in hidden `._` files
+  and creates them during the copy, so Ferail found its own names taken. The
+  same files could stop a move, or its undo, while it was removing the
+  originals. Saving a checksum file on such a drive works too.
+- **Converting an archive works on exFAT and FAT32 drives.** It always ended
+  with an error there on macOS, because of the same `._` files.
+- **Pasting a large image no longer freezes the window.** The picture was read
+  from the clipboard by the part of Ferail that draws the window, so a big
+  screenshot, or an app slow to hand it over, blocked everything. It is now
+  read in the background, like copied files.
+- **Copy Path confirms that it copied.** From the path bar, the sidebar or the
+  empty space of a folder, it copied the path without showing anything, so it
+  looked as if it did nothing. It now shows the same "Path copied to
+  clipboard" message as on a file.
 - **A clearer message when a file synced by iCloud Drive won't go to the
   Trash.** A synced Desktop or Documents folder sends deleted files to the
   iCloud Trash, which macOS guards with its own iCloud Drive permission. The

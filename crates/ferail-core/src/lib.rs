@@ -3,6 +3,7 @@
 //! convention, not the compiler: if you find yourself reaching for `windows`
 //! or `winit` here, stop.
 
+pub mod activity_calendar;
 pub mod asset_work;
 pub mod commands;
 pub mod counts;
@@ -637,7 +638,7 @@ pub fn humanize_mtime(mtime_unix: i64, now_unix: i64) -> String {
 }
 
 /// Days-from-unix-epoch → (Y, M, D) via Howard Hinnant's `civil_from_days`.
-fn ymd(unix: i64) -> (i32, u32, u32) {
+pub(crate) fn ymd(unix: i64) -> (i32, u32, u32) {
     let days = unix.div_euclid(86_400);
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -652,8 +653,8 @@ fn ymd(unix: i64) -> (i32, u32, u32) {
     (y, m, d)
 }
 
-fn format_month_day(unix: i64) -> String {
-    let (_, m, d) = ymd(unix);
+/// Localized short name of a month, 1 to 12 ("Jan", "janv.").
+pub fn month_short(month: u32) -> std::sync::Arc<str> {
     const NAMES: [&str; 12] = [
         crate::msgid!("Jan"),
         crate::msgid!("Feb"),
@@ -668,9 +669,13 @@ fn format_month_day(unix: i64) -> String {
         crate::msgid!("Nov"),
         crate::msgid!("Dec"),
     ];
-    let month = NAMES[(m as usize - 1).min(11)];
-    let month = crate::i18n::tr_dynamic(month).unwrap_or_else(|| month.into());
-    format!("{month} {d}")
+    let month = NAMES[(month.clamp(1, 12) - 1) as usize];
+    crate::i18n::tr_dynamic(month).unwrap_or_else(|| month.into())
+}
+
+fn format_month_day(unix: i64) -> String {
+    let (_, m, d) = ymd(unix);
+    format!("{} {d}", month_short(m))
 }
 
 fn format_date(unix: i64) -> String {

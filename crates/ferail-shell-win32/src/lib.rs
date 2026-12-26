@@ -2575,6 +2575,107 @@ pub fn clipboard_read_file_urls_with_operation() -> (Vec<std::path::PathBuf>, Cl
     (Vec::new(), ClipboardFileOperation::Copy)
 }
 
+/// The image on the clipboard, as its file extension and its bytes. A bitmap
+/// (`CF_DIB`) comes back as a BMP file. Blocking: the owning app may render
+/// the picture only now, so call it from the clipboard worker.
+#[cfg(windows)]
+pub fn clipboard_read_image() -> Option<(&'static str, Vec<u8>)> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EnumClipboardFormats, GetClipboardData, OpenClipboard,
+        RegisterClipboardFormatW,
+    };
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows::Win32::System::Ole::CF_DIB;
+
+    struct CloseGuard;
+    impl Drop for CloseGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseClipboard();
+            }
+        }
+    }
+    const NAMES: [(PCWSTR, &str); 4] = [
+        (w!("PNG"), "png"),
+        (w!("GIF"), "gif"),
+        (w!("JFIF"), "jpg"),
+        (w!("image/svg+xml"), "svg"),
+    ];
+    unsafe {
+        let registered = NAMES.map(|(name, ext)| (RegisterClipboardFormatW(name), ext));
+        OpenClipboard(None).ok()?;
+        let _guard = CloseGuard;
+        // Formats are listed in the order the source app prefers them.
+        let mut format = 0;
+        loop {
+            format = EnumClipboardFormats(format);
+            if format == 0 {
+                return None;
+            }
+            let dib = format == CF_DIB.0 as u32;
+            let named = registered.iter().find(|(id, _)| *id == format);
+            if !dib && named.is_none() {
+                continue;
+            }
+            let Ok(handle) = GetClipboardData(format) else {
+                continue;
+            };
+            let global = HGLOBAL(handle.0);
+            let data = GlobalLock(global) as *const u8;
+            if data.is_null() {
+                continue;
+            }
+            let bytes = std::slice::from_raw_parts(data, GlobalSize(global)).to_vec();
+            let _ = GlobalUnlock(global);
+            match named {
+                Some((_, ext)) => return Some((ext, bytes)),
+                None => {
+                    if let Some(bmp) = bmp_from_dib(&bytes) {
+                        return Some(("bmp", bmp));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn clipboard_read_image() -> Option<(&'static str, Vec<u8>)> {
+    None
+}
+
+/// A DIB is a BMP file without its 14-byte file header.
+#[cfg(any(windows, test))]
+fn bmp_from_dib(dib: &[u8]) -> Option<Vec<u8>> {
+    let u32_at = |at: usize| Some(u32::from_le_bytes(dib.get(at..at + 4)?.try_into().ok()?));
+    const BI_BITFIELDS: u32 = 3;
+    let header = u32_at(0)?;
+    if header < 40 {
+        return None;
+    }
+    let bits = u16::from_le_bytes(dib.get(14..16)?.try_into().ok()?);
+    let palette = match (bits, u32_at(32)?) {
+        (1..=8, 0) => 4u32 << bits,
+        (1..=8, used) => used.checked_mul(4)?,
+        _ if header == 40 && u32_at(16)? == BI_BITFIELDS => 12,
+        _ => 0,
+    };
+    let pixels = 14u32.checked_add(header)?.checked_add(palette)?;
+    let size = u32::try_from(dib.len()).ok()?.checked_add(14)?;
+    if pixels > size {
+        return None;
+    }
+    let mut bmp = Vec::with_capacity(size as usize);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&size.to_le_bytes());
+    bmp.extend_from_slice(&[0; 4]);
+    bmp.extend_from_slice(&pixels.to_le_bytes());
+    bmp.extend_from_slice(dib);
+    Some(bmp)
+}
+
 /// Subscribe to volume (drive-letter) mount/unmount.
 ///
 /// Spawns a worker thread that owns a hidden window and forwards a
@@ -3294,5 +3395,28 @@ impl windows::Win32::UI::Shell::IFileSystemBindData_Impl for SimpleFsBindData_Im
         }
         unsafe { pfd.write(Default::default()) };
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod dib_tests {
+    #[test]
+    fn a_dib_becomes_a_bmp_file() {
+        let mut dib = vec![0u8; 40];
+        dib[0] = 40;
+        dib[14] = 32;
+        dib.extend_from_slice(&[1, 2, 3, 4]);
+        let bmp = super::bmp_from_dib(&dib).unwrap();
+        assert_eq!(&bmp[..2], b"BM");
+        assert_eq!(bmp[2..6], 58u32.to_le_bytes());
+        assert_eq!(bmp[10..14], 54u32.to_le_bytes());
+        assert_eq!(&bmp[14..], &dib[..]);
+        // The three colour masks of a 40-byte BI_BITFIELDS header.
+        dib[16] = 3;
+        dib.extend_from_slice(&[0; 12]);
+        assert_eq!(super::bmp_from_dib(&dib).unwrap()[10..14], 66u32.to_le_bytes());
+        assert!(super::bmp_from_dib(&dib[..20]).is_none());
+        dib[14] = 8;
+        assert!(super::bmp_from_dib(&dib).is_none());
     }
 }

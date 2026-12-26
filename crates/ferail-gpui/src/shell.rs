@@ -46,6 +46,8 @@ use crate::tree::{ShellSidebarItem, TreeChild, TreeGuide, TreeRowIcon, TreeRowSp
 use gpui::prelude::FluentBuilder as _;
 
 mod actions;
+mod calendar;
+mod stash;
 mod checksum;
 mod compare;
 pub(crate) use compare::{CompareMarks, compare_row_tint, compare_tint};
@@ -61,6 +63,8 @@ pub(crate) use file_ops::pick_destination_folder;
 pub(crate) use file_ops::{ArchiveSaveRequest, TransferMode};
 mod loading;
 mod location_data;
+pub(crate) use loading::ActivityDays;
+pub(crate) use stash::open_stash_help_dialog;
 pub(crate) use loading::FULL_DISK_ACCESS_SETTINGS_URL;
 mod lock_info;
 mod path;
@@ -1027,6 +1031,10 @@ pub struct Shell {
     /// it leaves the 96-px bar: the same reason the viewer's adjustment
     /// sliders track their drag at panel level.
     pub icon_size_dragging: bool,
+    /// The activity calendar's year, hover and press in progress.
+    calendar: calendar::CalendarUi,
+    /// The `ProcessState::stash_rev` this window's Stash listings show.
+    stash_rev_seen: u64,
     /// Painted bounds for the two Similar Images criteria tracks. Like the
     /// icon-size track, these are captured during paint so click/scrub x
     /// positions map back to a value without a heavyweight widget.
@@ -2404,6 +2412,8 @@ impl Shell {
             icon_size_track: Bounds::default(),
             private_toggle_bounds: Bounds::default(),
             icon_size_dragging: false,
+            calendar: Default::default(),
+            stash_rev_seen: 0,
             similar_structure_track: Bounds::default(),
             similar_detail_track: Bounds::default(),
             similar_criteria_dragging: None,
@@ -3522,6 +3532,10 @@ impl Shell {
             .invalidate_finished_under(&path);
         self.process
             .folder_sidecar_cache
+            .borrow_mut()
+            .invalidate_finished_under(&path);
+        self.process
+            .waveform_cache
             .borrow_mut()
             .invalidate_finished_under(&path);
         self.process
@@ -5624,10 +5638,10 @@ impl Shell {
                         if let Some(batch) = update.batch {
                             this.apply_directory_load_msg_in_tab(idx, LoadMsg::Batch(batch), cx);
                         }
-                        if let Some((error, hidden, filtered)) = update.done {
+                        if let Some((error, hidden, filtered, days)) = update.done {
                             this.apply_directory_load_msg_in_tab(
                                 idx,
-                                LoadMsg::Done(error, hidden, filtered),
+                                LoadMsg::Done(error, hidden, filtered, days),
                                 cx,
                             );
                         }
@@ -5698,7 +5712,11 @@ impl Shell {
     ) {
         match msg {
             LoadMsg::Batch(batch) => self.apply_directory_batch_in_tab(idx, batch, cx),
-            LoadMsg::Done(error, hidden, filtered) => {
+            LoadMsg::Done(error, hidden, filtered, days) => {
+                let table = self.tabs.get(idx).map(|tab| tab.table.clone());
+                if let Some(table) = table {
+                    table.update(cx, |state, _| state.delegate_mut().set_activity_days(days));
+                }
                 self.finish_directory_load_in_tab(idx, error, hidden, filtered, cx)
             }
         }

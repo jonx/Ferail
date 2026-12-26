@@ -39,7 +39,7 @@ API, so we compose a faithful equivalent from `NSWorkspace`,
   Copy Path, Open Terminal Here (folders), What's Locking This? (platforms
   with `lock_diagnostics_available()`: Windows-only today; a Restart-Manager
   dialog naming the processes holding the selection open, with force-close
-  buttons: `shell/lock_info.rs`), Tags row
+  buttons: `shell/lock_info.rs`), Add to Stash (Remove from Stash in the [Stash](STASH.md) listing), Tags row
   (7 colours), Move to Trash.
 - List pane (background): right-click on empty space: below the last row,
   or anywhere in an empty folder: targets the *folder being browsed*,

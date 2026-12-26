@@ -43,6 +43,7 @@
     "About {app_name}": "Über {app_name}",
     "Access": "Zugriff",
     "Access required": "Zugriff erforderlich",
+    "Activity Calendar": "Aktivitätskalender",
     "Activity trail": "Aktivitätsprotokoll",
     "Actual": "Berechnet",
     "Actual Size": "Originalgröße",
@@ -893,6 +894,7 @@
     "New password": "Neues Passwort",
     "New since the previous scan": "Neu seit dem letzten Scan",
     "Next Tab": "Nächster Tab",
+    "Next year": "Nächstes Jahr",
     "No": "Nein",
     "No JPEG or TIFF photos found": "Keine JPEG- oder TIFF-Fotos gefunden",
     "No active tasks.": "Keine aktiven Aufgaben.",
@@ -937,6 +939,7 @@
     "Not supported by {format} archives.": "Von {format}-Archiven nicht unterstützt.",
     "Nothing copied yet. Files you copy or cut appear here.": "Noch nichts kopiert. Dateien, die du kopierst oder ausschneidest, erscheinen hier.",
     "Nothing could be read from the archive": "Aus dem Archiv konnte nichts gelesen werden",
+    "Nothing modified on {date}": "Nichts geändert am {date}",
     "Nothing to save yet. Type in the filter field and press Enter to search, then save the results.": "Noch nichts zu sichern. Geben Sie im Filterfeld einen Text ein und drücken Sie die Eingabetaste, um zu suchen, und sichern Sie dann die Ergebnisse.",
     "Nothing to undo": "Nichts zu widerrufen",
     "Nov": "Nov",
@@ -1067,6 +1070,7 @@
     "Preview this file?": "Diese Datei in der Vorschau anzeigen?",
     "Previous Tab": "Vorheriger Tab",
     "Previous scan {when}: {delta}": "Letzter Scan {when}: {delta}",
+    "Previous year": "Vorheriges Jahr",
     "Privacy": "Datenschutz",
     "Privacy protection is off: a shared report would include the paths shown here.": "Der Datenschutz ist aus: Ein geteilter Bericht würde die hier angezeigten Pfade enthalten.",
     "Privacy protection is on: paths and file names are replaced before this activity is attached to a report.": "Der Datenschutz ist aktiv: Pfade und Dateinamen werden ersetzt, bevor diese Aktivität einem Bericht beigefügt wird.",
@@ -1771,6 +1775,7 @@
     "{location} · clone, no extra space": "{location} · Klon, kein zusätzlicher Platz",
     "{location} · hard link": "{location} · harter Link",
     "{minutes} min {seconds} s": "{minutes} min {seconds} s",
+    "{month} {day}, {year}": "{day}. {month} {year}",
     "{ms} ms": "{ms} ms",
     "{m} min ago": "vor {m} Min.",
     "{m} min {s} sec ago": "vor {m} Min. {s} Sek.",
@@ -1872,6 +1877,42 @@
     "{n} item is hidden or filtered out.": {
       "one": "{n} Objekt ist versteckt oder ausgefiltert.",
       "other": "Alle {n} Objekte sind versteckt oder ausgefiltert."
+    },
+    "{n} item modified on {date}": {
+      "one": "{n} Element geändert am {date}",
+      "other": "{n} Elemente geändert am {date}"
+    },
+    "Stash": "Stash",
+    "The Stash": "Der Stash",
+    "Show Stash": "Stash anzeigen",
+    "Empty Stash": "Stash leeren",
+    "Add to Stash": "Zum Stash hinzufügen",
+    "Remove from Stash": "Aus dem Stash entfernen",
+    "Add to / Remove from Stash": "Zum Stash hinzufügen / daraus entfernen",
+    "What Is the Stash?": "Was ist der Stash?",
+    "Already in the Stash": "Bereits im Stash",
+    "Listing the Stash": "Stash wird aufgelistet",
+    "Stash: drop items here to set them aside for a later action": "Stash: Objekte hier ablegen, um sie für eine spätere Aktion vorzumerken",
+    "A place to gather items from different folders, for one action later.": "Ein Ort, um Objekte aus verschiedenen Ordnern für eine spätere Aktion zu sammeln.",
+    "Drop files and folders on Stash in the sidebar, or right-click them and choose Add to Stash.": "Dateien und Ordner in der Seitenleiste auf Stash ziehen oder per Rechtsklick „Zum Stash hinzufügen“ wählen.",
+    "Click Stash to see them together in one list, each with the folder it lives in.": "Auf Stash klicken, um alle in einer Liste zu sehen, jeweils mit ihrem Ordner.",
+    "Select them there and run any command: compress, copy, move, rename, trash.": "Dort auswählen und einen beliebigen Befehl ausführen: komprimieren, kopieren, bewegen, umbenennen, in den Papierkorb legen.",
+    "Stashing moves and copies nothing: the Stash only remembers where the items are. It is kept until you empty it.": "Der Stash bewegt und kopiert nichts: Er merkt sich nur, wo die Objekte liegen. Er bleibt erhalten, bis er geleert wird.",
+    "Stash · {n} item": {
+      "one": "Stash · {n} Objekt",
+      "other": "Stash · {n} Objekte"
+    },
+    "Stash: {n} item set aside": {
+      "one": "Stash: {n} Objekt vorgemerkt",
+      "other": "Stash: {n} Objekte vorgemerkt"
+    },
+    "{n} item added to the Stash": {
+      "one": "{n} Objekt zum Stash hinzugefügt",
+      "other": "{n} Objekte zum Stash hinzugefügt"
+    },
+    "{n} stashed item no longer exists and was removed from the Stash": {
+      "one": "{n} Objekt im Stash existiert nicht mehr und wurde daraus entfernt",
+      "other": "{n} Objekte im Stash existieren nicht mehr und wurden daraus entfernt"
     },
     "{n} item was already in the archive and was left alone: {names}": {
       "one": "{n} Objekt war bereits im Archiv und blieb unverändert: {names}",

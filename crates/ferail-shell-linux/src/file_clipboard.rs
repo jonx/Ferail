@@ -10,6 +10,21 @@ use wl_clipboard_rs::{copy, paste};
 const URI_LIST: &str = "text/uri-list";
 const GNOME_FILES: &str = "x-special/gnome-copied-files";
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 512 * 1024 * 1024;
+/// Most useful first: apps often offer the same picture in several types.
+const IMAGES: [(&str, &str); 9] = [
+    ("image/png", "png"),
+    ("image/jpeg", "jpg"),
+    ("image/webp", "webp"),
+    ("image/gif", "gif"),
+    ("image/svg+xml", "svg"),
+    ("image/bmp", "bmp"),
+    ("image/tiff", "tiff"),
+    ("image/ico", "ico"),
+    ("image/x-portable-anymap", "pnm"),
+];
+/// Extension and untouched bytes of a clipboard image.
+type ClipboardImage = (&'static str, Vec<u8>);
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -68,13 +83,34 @@ impl Request {
         self.submit(move || write_files(&items, operation))
     }
 
+    /// The files on the clipboard or, with `or_image` and no file there, the
+    /// image.
+    #[allow(clippy::type_complexity)]
     pub fn begin_read(
         self,
+        or_image: bool,
     ) -> Result<
-        impl std::future::Future<Output = Result<(Vec<PathBuf>, ClipboardFileOperation), String>>,
+        impl std::future::Future<
+            Output = Result<
+                (
+                    Vec<PathBuf>,
+                    ClipboardFileOperation,
+                    Option<ClipboardImage>,
+                ),
+                String,
+            >,
+        >,
         String,
     > {
-        self.submit(read_files)
+        self.submit(move || {
+            let (paths, operation) = read_files()?;
+            let image = if or_image && paths.is_empty() {
+                read_image()?
+            } else {
+                None
+            };
+            Ok((paths, operation, image))
+        })
     }
 }
 
@@ -171,10 +207,42 @@ fn read_files() -> Result<(Vec<PathBuf>, ClipboardFileOperation), String> {
             Err(error) => return Err(error.to_string()),
         }
     }
-    let Some((mut pipe, gnome)) = contents else {
+    let Some((pipe, gnome)) = contents else {
         return Ok((Vec::new(), ClipboardFileOperation::Copy));
     };
-    let deadline = Instant::now() + Duration::from_secs(3);
+    decode(&read_pipe(pipe, MAX_BYTES)?, gnome)
+}
+
+/// The image on the clipboard, unless plain text comes with it: a copied
+/// paragraph is not an image to save.
+fn read_image() -> Result<Option<ClipboardImage>, String> {
+    let offered = match paste::get_mime_types(paste::ClipboardType::Regular, paste::Seat::Unspecified)
+    {
+        Ok(offered) => offered,
+        Err(paste::Error::NoMimeType | paste::Error::ClipboardEmpty) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    if offered.iter().any(|mime| mime.starts_with("text/plain")) {
+        return Ok(None);
+    }
+    let Some((mime, extension)) = IMAGES.into_iter().find(|(mime, _)| offered.contains(*mime))
+    else {
+        return Ok(None);
+    };
+    let (pipe, _) = paste::get_contents(
+        paste::ClipboardType::Regular,
+        paste::Seat::Unspecified,
+        paste::MimeType::Specific(mime),
+    )
+    .map_err(|e| e.to_string())?;
+    let bytes = read_pipe(pipe, MAX_IMAGE_BYTES)?;
+    Ok((!bytes.is_empty()).then_some((extension, bytes)))
+}
+
+/// Read a clipboard offer to its end. An app that sends nothing for three
+/// seconds is given up on.
+fn read_pipe(mut pipe: impl Read + AsRawFd, limit: usize) -> Result<Vec<u8>, String> {
+    let mut deadline = Instant::now() + Duration::from_secs(3);
     let mut bytes = Vec::new();
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -192,19 +260,20 @@ fn read_files() -> Result<(Vec<PathBuf>, ClipboardFileOperation), String> {
             return Err(error.to_string());
         }
         if ready == 0 || remaining.is_zero() {
-            return Err("File clipboard read timed out".into());
+            return Err("Clipboard read timed out".into());
         }
-        let mut chunk = [0; 8192];
+        let mut chunk = [0; 65536];
         let count = pipe.read(&mut chunk).map_err(|e| e.to_string())?;
         if count == 0 {
             break;
         }
         bytes.extend_from_slice(&chunk[..count]);
-        if bytes.len() > MAX_BYTES {
-            return Err("File clipboard is too large".into());
+        if bytes.len() > limit {
+            return Err("The clipboard content is too large".into());
         }
+        deadline = Instant::now() + Duration::from_secs(3);
     }
-    decode(&bytes, gnome)
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -284,5 +353,16 @@ mod tests {
             )
             .unwrap();
         assert!(read_files().unwrap().0.is_empty());
+        assert!(read_image().unwrap().is_none());
+        let picture = vec![7u8; 3 * 1024 * 1024];
+        let mut options = copy::Options::new();
+        options.omit_additional_text_mime_types(true);
+        options
+            .copy(
+                copy::Source::Bytes(picture.clone().into_boxed_slice()),
+                copy::MimeType::Specific("image/png".into()),
+            )
+            .unwrap();
+        assert_eq!(read_image().unwrap(), Some(("png", picture)));
     }
 }
