@@ -274,11 +274,22 @@ container and unlocks live grading + the chroma-keyed transparent video windows.
 Ferail ships a few non-GUI utilities:
 
 ```sh
-cargo run --bin ferail -- magic <path>...                    # identify file types by content
+cargo run --bin ferail -- magic [path]...                    # identify file types by content
 cargo run --bin ferail -- du [--top N] [--packages] <path>   # disk-usage summary
 cargo run --bin ferail-gpui -- --doctor                      # health check
 cargo run --bin ferail-gpui -- --reset-db <scope>            # reset local metadata
 ```
+
+For a directory, `magic` inspects only the files directly inside it. With
+no path it uses the current directory. To audit a whole directory tree,
+use `formats --recursive` instead. For example, from the repository root:
+
+```sh
+cargo run --bin ferail -- formats --recursive crates
+```
+
+This prints a tab-separated table with the path, extension, format,
+description and status. The walk skips symbolic links.
 
 ---
 
