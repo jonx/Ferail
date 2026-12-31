@@ -436,7 +436,14 @@ fn civil_to_unix(s: &str, tz_offset_secs: i64) -> Option<i64> {
     let y: i64 = it.next()?.parse().ok()?;
     let m: u32 = it.next()?.parse().ok()?;
     let d: u32 = it.next()?.parse().ok()?;
-    if it.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    let max_day = match m {
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return None,
+    };
+    if it.next().is_some() || !(1..=max_day).contains(&d) {
         return None;
     }
     let y = if m <= 2 { y - 1 } else { y };
@@ -625,6 +632,34 @@ mod tests {
         let e = FilterExpr::parse("mod:2026-08-01..2026-08-02", CTX);
         assert!(e.matches_entry(&entry("a", EntryKind::File, 1, day_start + 2 * 86_400 - 1)));
         assert!(!e.matches_entry(&entry("a", EntryKind::File, 1, day_start + 2 * 86_400)));
+    }
+
+    #[test]
+    fn invalid_calendar_dates_fall_back_to_text() {
+        for query in [
+            "mod:2026-02-29",
+            "created:1900-02-29",
+            "modified:>2026-04-31",
+            "mod:<=2026-06-31",
+            "mod:2026-09-31..2026-10-10",
+            "created:2026-11-01..2026-11-31",
+        ] {
+            let expr = FilterExpr::parse(query, CTX);
+            assert!(!expr.has_metadata_terms(), "{query}");
+            assert_eq!(expr.text_needle(), query);
+        }
+    }
+
+    #[test]
+    fn leap_days_keep_local_midnight_bounds() {
+        // 2000-02-29 local midnight (UTC+2) is 2000-02-28 22:00:00 UTC.
+        let day_start = 951_775_200;
+        let expr = FilterExpr::parse("mod:2000-02-29", CTX);
+        assert!(expr.has_metadata_terms());
+        assert!(!expr.matches_entry(&entry("a", EntryKind::File, 1, day_start - 1)));
+        assert!(expr.matches_entry(&entry("a", EntryKind::File, 1, day_start)));
+        assert!(expr.matches_entry(&entry("a", EntryKind::File, 1, day_start + 86_399)));
+        assert!(!expr.matches_entry(&entry("a", EntryKind::File, 1, day_start + 86_400)));
     }
 
     #[test]
