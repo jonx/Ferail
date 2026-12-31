@@ -8,6 +8,10 @@ separately in [CHANGELOG-DEPS.md](CHANGELOG-DEPS.md).
 
 ## Unreleased
 
+- **Impossible calendar dates no longer match files on a different day.**
+  Modified and created date filters treat values such as `2026-02-29` as
+  literal search text instead of silently shifting into the following month.
+
 ## 0.8.9 - 2026-12-26
 
 - **Set files aside from anywhere, then act on them together: the Stash.**
